@@ -4,7 +4,7 @@
 
 ### Explainable retinal image screening — from MATLAB training to a live web application
 
-**Patient intake · Five-class DR prediction · Grad-CAM · Vessel candidates · Reviewable reports**
+RetinaBridge is a retinal-image research prototype. A model trained in MATLAB runs in Python through ONNX. Reviewers can inspect the predicted grade alongside the original photograph, a Grad-CAM overlay and vessel candidates.
 
 [Open Live Demo](https://retina-bridge.vercel.app/) · [Deployment Source](https://github.com/SOLANKYYY/RetinaBridge/tree/deploy-onnx) · [MATLAB Training Source](https://github.com/SOLANKYYY/RetinaBridge/tree/main/matlab)
 
@@ -13,6 +13,8 @@
 ---
 
 > **Research and demonstration prototype.** RetinaBridge generates experimental model predictions for human review. It is not a clinically validated diagnostic system. Grad-CAM is an explanation of model behaviour, and the vessel mask is heuristic image processing—not confirmed lesion evidence or validated anatomical segmentation.
+
+**Start with one image.** The example below pairs an attention map with a vessel-candidate view of the same photograph. Open the [four-panel result](screening-results.png), then follow the [MATLAB training files](matlab/) or the [deployed inference code](https://github.com/SOLANKYYY/RetinaBridge/blob/deploy-onnx/inference.py).
 
 ## Application Preview
 
