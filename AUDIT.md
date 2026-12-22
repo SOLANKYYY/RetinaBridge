@@ -32,7 +32,7 @@ Both stored reports use 548 images with 223 referable cases. The earlier JSON ha
 
 ## Deployment cutover
 
-1. Keep the current deployment branch until the main build is healthy. Check whether a legacy DEMO_PASSWORD is configured before switching. Main honours it.
+1. Keep the current deployment branch until the main build is healthy. The legacy deploy-onnx service ignored DEMO_PASSWORD. To keep the same access behaviour, main reads only RETINABRIDGE_DEMO_PASSWORD for optional Basic authentication. For a private demo set the new variable before deployment and verify unauthenticated requests receive 401.
 2. Point the existing Render service at main. Keep PUBLIC_ORIGIN set to the exact production frontend origin. Use /readyz for readiness.
 3. Point the Vercel production environment at main with web as its root. Confirm the production alias serves the intended commit.
 4. Check /api/status for fundus-v1 and demo-v1 through the public domain. Test a rejected ordinary photo, a fundus image and another rejection. Check that no stale grade is visible.

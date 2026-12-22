@@ -482,7 +482,7 @@ Environment configuration for the current public frontend:
 PUBLIC_ORIGIN=https://retina-bridge.vercel.app
 ```
 
-Do not add a trailing slash or page path. `PORT` is supplied by the hosting environment. An empty `DEMO_PASSWORD` leaves the demo public. Setting it enables Basic authentication with username `demo`. Use HTTPS. `MAX_SCANS_PER_MINUTE` defaults to 60 per process, shared across visitors.
+Do not add a trailing slash or page path. `PORT` is supplied by the hosting environment. An empty `RETINABRIDGE_DEMO_PASSWORD` leaves the demo public. Legacy DEMO_PASSWORD is ignored. Setting RETINABRIDGE_DEMO_PASSWORD enables Basic authentication with username `demo`. Use HTTPS. `MAX_SCANS_PER_MINUTE` defaults to 60 per process, shared across visitors.
 
 Use one worker initially. The processing lock is per process, and additional workers would each load their own model. Instance capacity should be chosen from observed RAM, latency, and request volume rather than model-file size alone.
 

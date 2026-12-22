@@ -20,7 +20,7 @@ app = Flask(__name__, static_folder=None)
 app.config['MAX_CONTENT_LENGTH'] = MAX_BYTES
 LOCK = threading.Lock()
 predictor = Predictor()
-PASSWORD = os.environ.get('DEMO_PASSWORD', '')
+PASSWORD = os.environ.get('RETINABRIDGE_DEMO_PASSWORD', '')
 PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', '').rstrip('/')
 
 # One worker on the hosted demo. A process-wide budget bounds work even
