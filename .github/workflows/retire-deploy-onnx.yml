@@ -1,0 +1,26 @@
+name: Retire merged deploy-onnx branch
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/retire-deploy-onnx.yml]
+permissions: {}
+jobs:
+  retire:
+    if: github.repository == 'SOLANKYYY/RetinaBridge' && github.event.before == '6d3719b38723de484052b72e9842f320340f1fe0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Verify ancestry and remove only the reviewed branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: 251e55043dfd9525bdae5f459390b920409fd7bd
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/SOLANKYYY/RetinaBridge/compare/$EXPECTED...$GITHUB_SHA" --jq '.merge_base_commit.sha')" = "$EXPECTED"
+          git init --quiet
+          git -c credential.helper='!gh auth git-credential' push \
+            --force-with-lease="refs/heads/deploy-onnx:$EXPECTED" \
+            https://github.com/SOLANKYYY/RetinaBridge.git :refs/heads/deploy-onnx
