@@ -3,11 +3,16 @@ from pathlib import Path
 from PIL import Image
 p=argparse.ArgumentParser();p.add_argument('folder',help='aptos2019 folder');a=p.parse_args();root=Path(a.folder)
 counts={'valid':0,'missing':0,'lfs_pointer':0,'corrupt':0};grades={str(i):0 for i in range(5)}
+images={}
+for path in (root/'train_images').iterdir():
+ if path.suffix.lower() in ('.png','.jpg','.jpeg'):
+  if path.stem in images:raise ValueError('Duplicate image ID: '+path.stem)
+  images[path.stem]=path
 with (root/'train.csv').open(newline='') as f:
  for row in csv.DictReader(f):
   if row['diagnosis'] not in grades:raise ValueError('Invalid diagnosis: '+row['diagnosis'])
-  grades[row['diagnosis']]+=1;im=root/'train_images'/(row['id_code']+'.png')
-  if not im.exists():counts['missing']+=1;continue
+  grades[row['diagnosis']]+=1;im=images.get(row['id_code'])
+  if im is None or not im.exists():counts['missing']+=1;continue
   with im.open('rb') as h:head=h.read(100)
   if b'git-lfs.github.com' in head:counts['lfs_pointer']+=1;continue
   try:

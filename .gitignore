@@ -6,3 +6,6 @@ validation_samples/
 splits/
 models/*/checkpoints/
 *.asv
+splits.csv
+splits.sha256
+train_images/

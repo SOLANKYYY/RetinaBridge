@@ -88,7 +88,7 @@ fprintf('Your active models/dr_model.mat is unchanged. No test images were evalu
 end
 function [files,y]=resolveFiles(old,T,dataRoot)
 ids=baseNames(old);[ok,where]=ismember(ids,T.id_code);assert(all(ok),'Saved split ids missing from train.csv.');
-files=cellstr(fullfile(dataRoot,'train_images',ids+'.png'));assert(all(isfile(files)),'Actual images missing at new dataset path.');
+files=resolve_images(dataRoot,ids);assert(all(isfile(files)),'Actual images missing at new dataset path.');
 y=double(T.diagnosis(where))+1;y=y(:);
 end
 function ids=baseNames(files)

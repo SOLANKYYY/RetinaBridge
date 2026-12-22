@@ -104,7 +104,7 @@ end
 function [ds,files,ids]=makeData(saved,T,dataRoot)
 ids=getIDs(saved);assert(numel(unique(ids))==numel(ids),'Duplicate IDs in saved split.');
 [ok,idx]=ismember(ids,T.id_code);assert(all(ok),'Saved IDs missing in CSV.');
-files=cellstr(fullfile(dataRoot,'train_images',ids+'.png'));
+files=resolve_images(dataRoot,ids);
 assert(all(isfile(files)),'Images missing from train_images.');
 ds=imageDatastore(files);ds.Labels=categorical(T.diagnosis(idx),0:4,{'0','1','2','3','4'});
 ds.ReadFcn=@readImage;
