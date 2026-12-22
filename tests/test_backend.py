@@ -18,7 +18,8 @@ class BackendChecks(unittest.TestCase):
         self.assertEqual(self.client.get('/healthz').status_code,200)
         self.assertTrue(self.client.get('/api/status').json['model'])
         with self.client.get('/') as page:
-            self.assertIn(b'Migration test build',page.data)
+            self.assertIn(b'Image evaluation', page.data)
+            self.assertNotIn(b'migration', page.data.lower())
     def test_black_image_rejected_without_grade(self):
         response=self.post(encode(np.zeros((224,224,3),np.uint8)))
         self.assertEqual(response.status_code,200)
