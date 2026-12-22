@@ -2,7 +2,7 @@ import io,sys,unittest,threading,urllib.request,urllib.error,json
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import server
+import matlab_server as server
 from PIL import Image
 class Checks(unittest.TestCase):
  def test_invalid_bytes(self):

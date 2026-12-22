@@ -10,8 +10,9 @@ const meaning=[
 ];
 let file=null,originalUrl=null,busy=false,selection=0,reportReady=false,patientSnapshot=null;
 function message(text,error=false){$('message').hidden=!text;$('message').textContent=text;$('message').classList.toggle('error',error)}
-function setBusy(value){busy=value;for(const id of ['run','file','remove','case-id','eye','edit-patient','new-patient'])$(id).disabled=value; $('run').disabled=value||!file||!patientSnapshot;$('run').textContent=value?'Processing in MATLAB…':'Assess & screen →';$('report').setAttribute('aria-busy',String(value))}
-async function status(){try{const r=await fetch('/api/status');if(!r.ok)throw Error();const s=await r.json();$('status').textContent=`MATLAB: ${s.matlab?'found':'not found'} · Model: ${s.model?'available':'not available'}`;}catch{$('status').textContent='Screening service unavailable. Please retry shortly.'}}
+function setBusy(value){busy=value;for(const id of ['run','file','remove','case-id','eye','edit-patient','new-patient'])$(id).disabled=value; $('run').disabled=value||!file||!patientSnapshot;$('run').textContent=value?'Processing image…':'Assess & screen →';$('report').setAttribute('aria-busy',String(value))}
+let isMatlab = false;
+async function status(){try{const r=await fetch('/api/status');if(!r.ok)throw Error();const s=await r.json();isMatlab=s.runtime==='MATLAB';if(isMatlab){document.querySelector('.local').textContent='MATLAB test build';if(!s.matlab){$('status').textContent='MATLAB unavailable';return}}$('status').textContent=`${s.runtime} · Model: ${s.model?'loaded':'unavailable'} · Migration test`;}catch{$('status').textContent='Screening service unavailable. Please retry shortly.'}}
 $('refresh-status').onclick=status;status();
 function clearReport(){
  $('evidence-grid').replaceChildren();
@@ -70,7 +71,7 @@ $('run').onclick = async () => {
   setBusy(true);
   message('Checking the fundus photograph before grading…');
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 310000);
+  const timeout = setTimeout(() => controller.abort(), isMatlab ? 310000 : 130000);
   try {
     const response = await fetch('/api/screen', {
       method: 'POST', headers: {'Content-Type': 'application/octet-stream'},

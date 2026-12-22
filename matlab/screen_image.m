@@ -1,6 +1,6 @@
 function screen_image
 % Only the local Python bridge performs the colour fundus admission checks.
-assert(strcmp(getenv('DR_GATE_VERSION'),'fundus-v1'),'Submit the image through server.py.');
+assert(strcmp(getenv('DR_GATE_VERSION'),'fundus-v1'),'Submit the image through matlab_server.py.');
 job=getenv('DR_JOB_DIR'); root=getenv('DR_PROJECT_DIR');
 I=imread(fullfile(job,'input.png')); [J,q]=preprocess_fundus(I);
 r=struct('status','Quality assessment only','quality',q,'grade',[], 'label','','score',[], 'note','Research prototype. Clinical validation is pending.');

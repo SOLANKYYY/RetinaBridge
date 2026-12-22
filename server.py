@@ -1,82 +1,89 @@
-"""Loopback-only MATLAB screening bridge. No external AI service."""
-import base64, json, os, shutil, subprocess, tempfile, threading
+"""Flask ONNX migration test service. No MATLAB or external AI service required."""
+import hmac
+import os
+import threading
 from pathlib import Path
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from PIL import Image
-from fundus import decode, inspect_fundus, rejection, GATE_VERSION, MAX_BYTES, UploadError
-ROOT=Path(__file__).resolve().parent
-LOCK=threading.Lock()
-Image.MAX_IMAGE_PIXELS=25_000_000
+from urllib.parse import urlsplit
 
-def matlab_exe():
-    value=os.environ.get('MATLAB_EXE','matlab')
-    return shutil.which(value) or (value if Path(value).is_file() else None)
+from flask import Flask, jsonify, request, send_from_directory
+from fundus import UploadError, GATE_VERSION, MAX_BYTES
+from werkzeug.exceptions import HTTPException
+from inference import Predictor, analyze
 
-def analyze(raw):
-    pixels = decode(raw)
-    quality = inspect_fundus(pixels)
-    if not quality['accepted']:
-        return rejection(quality)
-    rgb = Image.fromarray(pixels)
-    if not matlab_exe(): raise RuntimeError('MATLAB was not found. Set MATLAB_EXE as explained in START_HERE.md.')
-    if not LOCK.acquire(blocking=False): raise RuntimeError('Another image is being processed. Please wait.')
+ROOT = Path(__file__).resolve().parent
+app = Flask(__name__, static_folder=None)
+app.config['MAX_CONTENT_LENGTH'] = MAX_BYTES
+LOCK = threading.Lock()
+predictor = Predictor()
+PASSWORD = ''  # Public demonstration: no password required.
+PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', '').rstrip('/')
+
+@app.before_request
+def access():
+    if request.path == '/healthz':
+        return None
+    if PASSWORD:
+        auth = request.authorization
+        if not auth or auth.username != 'demo' or not hmac.compare_digest(auth.password or '', PASSWORD):
+            return ('Demo access requires a password.', 401,
+                    {'WWW-Authenticate': 'Basic realm="RetinaBridge demo"'})
+    if request.method == 'POST':
+        # Same-origin browser requests only; Basic auth is not a CSRF defense.
+        origin = request.headers.get('Origin')
+        expected = PUBLIC_ORIGIN or request.host_url.rstrip('/')
+        if origin != expected:
+            return jsonify(error='Open the screening page on this server and retry.'), 403
+
+@app.after_request
+def headers(response):
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+@app.get('/healthz')
+def health():
+    return jsonify(ready=True, runtime='onnxruntime')
+
+@app.get('/api/status')
+def status():
+    return jsonify(model=True, runtime='ONNX Runtime CPU', migration_validated=False, gate_version=GATE_VERSION)
+
+@app.get('/')
+def index():
+    return send_from_directory(ROOT / 'web', 'index.html')
+
+@app.get('/<name>')
+def asset(name):
+    if name not in ('app.js', 'style.css'):
+        return jsonify(error='Not found'), 404
+    return send_from_directory(ROOT / 'web', name)
+
+@app.post('/api/screen')
+def screen():
+    if not LOCK.acquire(blocking=False):
+        return jsonify(error='Another scan is running. Please retry shortly.'), 429
     try:
-        with tempfile.TemporaryDirectory(prefix='retina_') as d:
-            d=Path(d); rgb.save(d/'input.png')
-            env=os.environ.copy(); env['DR_GATE_VERSION']=GATE_VERSION; env['DR_JOB_DIR']=str(d); env['DR_PROJECT_DIR']=str(ROOT)
-            command=[matlab_exe()]
-            if os.name=='nt': command+=['-wait']
-            command+=['-sd',str(ROOT/'matlab'),'-batch','screen_image']
-            run=subprocess.run(command,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=300)
-            if run.returncode or not (d/'result.json').exists():
-                print("MATLAB job failed, exit code", run.returncode)
-                raise RuntimeError('MATLAB could not finish. Check the server window for toolbox or model errors.')
-            result=json.loads((d/'result.json').read_text())
-            if result['quality'].get('accepted') is not True:
-                quality.update(accepted=False, failed_checks=['matlab_quality'],
-                               feedback='MATLAB quality checks failed. Recapture the fundus image.')
-                return rejection(quality)
-            result['quality'].update(gate_version=GATE_VERSION, failed_checks=[])
-            for name in ['enhanced','heatmap','vessels']:
-                f=d/(name+'.png')
-                if f.exists(): result[name]='data:image/png;base64,'+base64.b64encode(f.read_bytes()).decode()
-            return result
-    finally: LOCK.release()
+        raw = request.get_data()
+        if not raw:
+            return jsonify(error='Choose an image first.'), 400
+        return jsonify(analyze(raw, predictor))
+    except UploadError as exc:
+        return jsonify(error=str(exc)), 400
+    finally:
+        LOCK.release()
 
-class Handler(BaseHTTPRequestHandler):
-    def send(self,status,data,kind='application/json'):
-        body=json.dumps(data,allow_nan=False).encode() if kind=='application/json' else data
-        self.send_response(status); self.send_header('Content-Type',kind)
-        self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
-        self.end_headers(); self.wfile.write(body)
-    def do_GET(self):
-        if self.path=='/api/status':
-            return self.send(200,{'gate_version':GATE_VERSION,'matlab':bool(matlab_exe()),'model':(ROOT/'models/dr_model.mat').exists()})
-        allowed={'/':'index.html','/style.css':'style.css','/app.js':'app.js'}
-        if self.path not in allowed:return self.send(404,{'error':'Not found'})
-        f=ROOT/'web'/allowed[self.path]
-        self.send(200,f.read_bytes(),{'html':'text/html; charset=utf-8','css':'text/css','js':'text/javascript'}[f.suffix[1:]])
-    def do_POST(self):
-        if self.path!='/api/screen':return self.send(404,{'error':'Not found'})
-        if self.headers.get('Origin') not in (None,'http://127.0.0.1:5000','http://localhost:5000'):
-            return self.send(403,{'error':'Use the local website.'})
-        try:
-            lengths = self.headers.get_all('Content-Length', [])
-            if not lengths:
-                return self.send(411, {'error':'Content-Length is required.'})
-            if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 16:
-                return self.send(400, {'error':'Invalid Content-Length.'})
-            size=int(lengths[0])
-            if not 0<size<=MAX_BYTES:return self.send(413,{'error':'Choose an image under 15 MB.'})
-            raw = self.rfile.read(size)
-            if len(raw) != size:
-                return self.send(400, {'error':'Incomplete upload.'})
-            self.send(200,analyze(raw))
-        except UploadError as e:self.send(400,{'error':str(e)})
-        except subprocess.TimeoutExpired:self.send(504,{'error':'MATLAB exceeded 5 minutes. Check MATLAB and try again.'})
-        except RuntimeError as e:self.send(503,{'error':str(e)})
-        except Exception:
-            import traceback; traceback.print_exc(); self.send(500,{'error':'Processing failed. Check the server window.'})
-if __name__=='__main__':
-    print('RetinaBridge: http://127.0.0.1:5000 — Ctrl+C to stop')
-    ThreadingHTTPServer(('127.0.0.1',5000),Handler).serve_forever()
+@app.errorhandler(413)
+def large(_):
+    return jsonify(error='Choose an image under 15 MB.'), 413
+
+@app.errorhandler(Exception)
+def failure(exc):
+    if isinstance(exc, HTTPException):
+        return jsonify(error=exc.description), exc.code
+    app.logger.exception('Screening request failed')
+    return jsonify(error='Processing failed. Check the server log.'), 500
+
+if __name__ == '__main__':
+    app.run(host='127.0.0.1', port=int(os.environ.get('PORT', '5000')), debug=False)
