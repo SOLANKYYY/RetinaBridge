@@ -45,8 +45,6 @@ def scan(root):
         seen.add(sha)
         with Image.open(io.BytesIO(raw), formats=('PNG', 'JPEG')) as image:
             image.load()
-            if min(image.size) < 224:
-                raise ValueError(f'Image too small for screening at {key}')
             gray = image.convert('L').resize((32, 32), Image.Resampling.LANCZOS)
             low = cv2.dct(np.asarray(gray, dtype=np.float32))[:8, :8].flatten()[1:]
             phash = int.from_bytes(np.packbits(low > np.median(low)).tobytes(), 'big')

@@ -6,7 +6,6 @@ from PIL import Image
 from fundus import decode, inspect_fundus, rejection, GATE_VERSION, MAX_BYTES, UploadError
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.Lock()
-Image.MAX_IMAGE_PIXELS=25_000_000
 
 def matlab_exe():
     value=os.environ.get('MATLAB_EXE','matlab')
@@ -36,7 +35,9 @@ def analyze(raw):
                 quality.update(accepted=False, failed_checks=['matlab_quality'],
                                feedback='MATLAB quality checks failed. Recapture the fundus image.')
                 return rejection(quality)
-            result['quality'].update(gate_version=GATE_VERSION, failed_checks=[])
+            result['quality'].update(gate_version=GATE_VERSION, failed_checks=[],
+                                     input_width=rgb.width, input_height=rgb.height,
+                                     upscaled=min(rgb.size)<224)
             for name in ['enhanced','heatmap','vessels']:
                 f=d/(name+'.png')
                 if f.exists(): result[name]='data:image/png;base64,'+base64.b64encode(f.read_bytes()).decode()

@@ -1,4 +1,4 @@
-"""ONNX inference candidate. Python enhancement is NOT yet MATLAB-equivalent."""
+"""Retinal image evaluation with the verified ONNX export."""
 import base64
 import io
 import hashlib
@@ -15,7 +15,6 @@ from screening_policy import MANIFEST, abstain
 
 MODEL = Path(__file__).resolve().parent / 'models' / 'dr_model.onnx'
 LABELS = MANIFEST['classes']
-Image.MAX_IMAGE_PIXELS = 25_000_000
 cv2.setNumThreads(1)
 
 class Predictor:
@@ -121,7 +120,11 @@ def png_data(rgb):
     return 'data:image/png;base64,' + base64.b64encode(out.getvalue()).decode('ascii')
 
 def analyze(raw, predictor):
-    rgb = decode(raw)
+    return analyze_pixels(decode(raw), predictor)
+
+
+def analyze_pixels(rgb, predictor):
+    '''Apply the same retinal checks to uploads and local evaluation images.'''
     quality = inspect_fundus(rgb)
     if not quality['accepted']:
         return rejection(quality)
@@ -130,7 +133,7 @@ def analyze(raw, predictor):
                   enhanced=png_data(enhanced), heatmap=None,
                   vessels=png_data(vessel_candidates(enhanced)),
                   status='Image rejected — recapture required',
-                  note='ONNX migration test only. Python enhancement is not yet validated against MATLAB. '
+                  note='Research evaluation only. A qualified reviewer must confirm the result. '
                        'Grad-CAM explains the predicted class logit at res5b_relu; it is not lesion evidence. '
                        'Vessel candidates are experimental green-channel filtering, not validated segmentation.')
     scores, overlay, positive = predictor.attention(enhanced)

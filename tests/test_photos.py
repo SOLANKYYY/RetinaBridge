@@ -1,4 +1,6 @@
 """Offline fixture checks. Install requirements-test.txt for the photo suite."""
+import tempfile
+from pathlib import Path
 import io
 import unittest
 from unittest.mock import patch
@@ -44,3 +46,38 @@ class PhotoChecks(unittest.TestCase):
             self.assertTrue(response.json['quality']['accepted'])
             self.assertIn(response.json['grade'], range(5))
             self.assertTrue(response.json['heatmap'].startswith('data:image/png;base64,'))
+
+    def test_small_retinal_photos_and_tiny_non_retina(self):
+        for edge, fmt in ((128, 'PNG'), (192, 'JPEG')):
+            with self.subTest(edge=edge):
+                pixels = cv2.resize(data.retina(), (edge, edge), interpolation=cv2.INTER_AREA)
+                result = self.post(pixels, fmt).json
+                self.assertTrue(result['quality']['upscaled'])
+                self.assertEqual(result['quality']['input_width'], edge)
+                self.assertIn(result['grade'], range(5))
+        tiny = self.post(data.coffee()[:1, :1])
+        self.assertEqual(tiny.status_code, 200)
+        self.assertIsNone(tiny.json['grade'])
+
+    def test_evaluate_large_original_and_small_negative(self):
+        from evaluate_pipeline import evaluate
+        from fundus import MAX_BYTES
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            images = root / 'train_images'
+            images.mkdir()
+            large = images / 'large.png'
+            Image.fromarray(data.retina()).resize((2500, 2500)).save(large, compress_level=0)
+            self.assertGreater(large.stat().st_size, MAX_BYTES)
+            Image.fromarray(data.coffee()).resize((144, 96)).save(images / 'small.jpg')
+            (root / 'splits.sha256').write_text('fixture')
+            (root / 'splits.csv').write_text(
+                'filename,split,diagnosis\nlarge.png,test,1\nsmall.jpg,test,2\n')
+            with patch('evaluate_pipeline.build') as verify:
+                report = evaluate(root, 'test', None)
+                verify.assert_called_once_with(root, None, verify=True)
+            self.assertEqual(report['metrics']['graded'], 1)
+            self.assertEqual(report['metrics']['coverage'], .5)
+            self.assertEqual(report['inputs_below_model_size'], 1)
+            self.assertEqual(report['abstention_reasons'], {'image_rejected': 1})
+            self.assertIn('field_of_view', report['failed_checks'])

@@ -12,11 +12,12 @@
   "preprocessing_version": "lab-clahe-v1",
   "preprocessing_sha256": "58f41dc461ed295b08b0eb431b8b44d6115f342beb29c98f1e767f2da07f11f1",
   "gate_version": "fundus-v1",
-  "gate_sha256": "7d56affc62765490e2791e99c55f476f43c36e439dba60d33d68e2a214892b46",
+  "gate_sha256": "03a468bfdb1ce03dd300337bcc60708a352c7ebb1f54d586e8e03ee2f9e91439",
   "policy_version": "demo-v1",
   "minimum_top_score": 0.5,
   "minimum_margin": 0.05,
   "calibration": null,
   "split_sha256": null,
-  "validated_metrics": null
+  "validated_metrics": null,
+  "image_policy": "adaptive-size-v1"
 }

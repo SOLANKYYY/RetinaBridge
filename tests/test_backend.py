@@ -51,7 +51,10 @@ class BackendChecks(unittest.TestCase):
     def test_input_and_origin(self):
         self.assertEqual(self.post(b'bad').status_code,400)
         self.assertEqual(self.post(b'bad','https://other.example').status_code,403)
-        self.assertEqual(self.post(encode(np.zeros((100,100,3),np.uint8))).status_code,400)
+        response = self.post(encode(np.zeros((100,100,3),np.uint8)))
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json['quality']['accepted'])
+        self.assertIsNone(response.json['grade'])
         self.assertEqual(self.post(b'x'*(15*1024*1024+1)).status_code,413)
     def test_busy(self):
         with server.LOCK:

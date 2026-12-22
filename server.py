@@ -1,4 +1,4 @@
-"""Flask ONNX migration test service. No MATLAB or external AI service required."""
+"""RetinaBridge retinal evaluation service. No MATLAB or external AI service required."""
 import hmac
 import os
 import threading
@@ -91,7 +91,8 @@ def ready():
 @app.get('/api/status')
 def status():
     return jsonify(model=predictor is not None, runtime='ONNX Runtime CPU',
-                   migration_validated=False, gate_version=GATE_VERSION,
+                   evaluation_validated=False, image_policy=MANIFEST['image_policy'],
+                   gate_version=GATE_VERSION,
                    policy_version=MANIFEST['policy_version'])
 
 @app.get('/')

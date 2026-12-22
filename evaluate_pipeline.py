@@ -5,8 +5,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from fundus import UploadError
-from inference import Predictor, analyze
+from fundus import UploadError, decode_dataset
+from inference import Predictor, analyze_pixels
 from prepare_splits import build
 from screening_policy import MANIFEST
 
@@ -43,9 +43,14 @@ def evaluate(root, split, external):
         raise ValueError('Empty evaluation partition')
     predictor = Predictor()
     pairs, reasons = [], Counter()
+    failed_checks = Counter()
+    upscaled = 0
     for row in rows:
         try:
-            result = analyze((root / 'train_images' / row['filename']).read_bytes(), predictor)
+            pixels = decode_dataset(root / 'train_images' / row['filename'])
+            result = analyze_pixels(pixels, predictor)
+            failed_checks.update(result['quality']['failed_checks'])
+            upscaled += int(result['quality']['upscaled'])
         except UploadError:
             result = dict(grade=None, abstention_reason='upload_rejected')
         if result['grade'] is None:
@@ -53,7 +58,8 @@ def evaluate(root, split, external):
         pairs.append((int(row['diagnosis']), result['grade']))
     return dict(manifest=MANIFEST, evaluation_split=split, referral_grade=2,
                 cohort_sha256=(root / 'splits.sha256').read_text().strip(),
-                abstention_reasons=dict(reasons), metrics=metrics(pairs))
+                abstention_reasons=dict(reasons), failed_checks=dict(failed_checks),
+                inputs_below_model_size=upscaled, metrics=metrics(pairs))
 
 
 if __name__ == '__main__':

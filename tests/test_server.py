@@ -9,7 +9,9 @@ class Checks(unittest.TestCase):
   with self.assertRaises(Exception):server.analyze(b'not an image')
  def test_small_image(self):
   b=io.BytesIO();Image.new('RGB',(50,50)).save(b,format='PNG')
-  with self.assertRaisesRegex(ValueError,'too small'):server.analyze(b.getvalue())
+  result=server.analyze(b.getvalue())
+  self.assertIn('coverage',result['quality']['failed_checks'])
+  self.assertIsNone(result['grade'])
  def test_no_matlab(self):
   b=io.BytesIO();Image.new('RGB',(224,224)).save(b,format='PNG')
   with patch.object(server,'inspect_fundus',return_value={'accepted':True}), patch.object(server,'matlab_exe',return_value=None):

@@ -30,7 +30,7 @@ class SplitChecks(unittest.TestCase):
             rng = np.random.default_rng(7)
             (root/'train.csv').write_text('id_code,diagnosis\n'+''.join(f'i{i},{i%5}\n' for i in range(40)))
             for i in range(40):
-                pixels = rng.integers(0, 256, (224,224), dtype=np.uint8)
+                pixels = rng.integers(0, 256, (128+i,192+i), dtype=np.uint8)
                 Image.fromarray(pixels).save(images/f'i{i}.jpg')
             build(root)
             build(root, verify=True)

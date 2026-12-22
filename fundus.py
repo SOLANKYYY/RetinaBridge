@@ -7,10 +7,13 @@ import io
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 GATE_VERSION = 'fundus-v1'
+# Bounds for untrusted HTTP requests. The browser prepares large files locally.
 MAX_PIXELS = 25_000_000
+TRANSFER_EDGE = 1024
+TRANSFER_BYTES = 4 * 1024 * 1024
 MAX_BYTES = 15 * 1024 * 1024
 
 
@@ -19,19 +22,31 @@ class UploadError(ValueError):
 
 
 def decode(raw):
+    """Decode a bounded HTTP body. The model input shape is not an upload minimum."""
     if not raw or len(raw) > MAX_BYTES:
-        raise UploadError('Choose a non-empty PNG or JPEG up to 15 MB.')
+        raise UploadError('Choose a non-empty file or use the dashboard to resize it.')
+    return _read(io.BytesIO(raw), remote=True)
+
+
+def decode_dataset(path):
+    """Read local originals without applying the HTTP body cap to dataset files."""
+    return _read(path, remote=False)
+
+
+def _read(source, *, remote):
     try:
-        with Image.open(io.BytesIO(raw), formats=('PNG', 'JPEG')) as image:
-            if min(image.size) < 224:
-                raise UploadError('Image too small. Use at least 224 × 224 pixels.')
-            if image.width * image.height > MAX_PIXELS:
-                raise UploadError('Use an image with at most 25 million pixels.')
+        with Image.open(source, formats=('PNG', 'JPEG')) as image:
+            pixels = image.width * image.height
+            if remote and pixels > MAX_PIXELS:
+                raise UploadError('Use the dashboard to resize this large image before upload.')
             if getattr(image, 'is_animated', False):
                 raise UploadError('Upload one still fundus photograph.')
             if 'A' in image.getbands() or 'transparency' in image.info:
                 if image.convert('RGBA').getchannel('A').getextrema()[0] < 255:
                     raise UploadError('Use an opaque colour fundus photograph.')
+            if not remote and (source.stat().st_size > TRANSFER_BYTES or pixels > MAX_PIXELS):
+                image.thumbnail((TRANSFER_EDGE, TRANSFER_EDGE), Image.Resampling.LANCZOS)
+            ImageOps.exif_transpose(image, in_place=True)
             return np.asarray(image.convert('RGB'))
     except UploadError:
         raise
@@ -107,7 +122,8 @@ def inspect_fundus(rgb):
                     'photograph showing the retinal field and vessels. No grade was issued.')
     elif failed:
         feedback = 'Check focus, lighting and framing. Upload a clearer fundus photograph. No grade was issued.'
-    return dict(accepted=not failed, failed_checks=failed, gate_version=GATE_VERSION,
+    return dict(input_width=width, input_height=height, upscaled=min(width, height) < 224,
+                accepted=not failed, failed_checks=failed, gate_version=GATE_VERSION,
                 coverage=coverage, brightness=brightness, focus=focus, feedback=feedback)
 
 
