@@ -1,8 +1,9 @@
 """Loopback-only MATLAB screening bridge. No external AI service."""
-import base64, io, json, os, shutil, subprocess, tempfile, threading
+import base64, json, os, shutil, subprocess, tempfile, threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
+from fundus import decode, inspect_fundus, rejection, GATE_VERSION, MAX_BYTES, UploadError
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.Lock()
 Image.MAX_IMAGE_PIXELS=25_000_000
@@ -12,24 +13,30 @@ def matlab_exe():
     return shutil.which(value) or (value if Path(value).is_file() else None)
 
 def analyze(raw):
-    with Image.open(io.BytesIO(raw)) as im:
-        if im.format not in ('PNG','JPEG'): raise ValueError('Choose a PNG or JPEG fundus image.')
-        if min(im.size)<224: raise ValueError('Image is too small. Use an image at least 224 × 224 pixels.')
-        im.load(); rgb=im.convert('RGB')
+    pixels = decode(raw)
+    quality = inspect_fundus(pixels)
+    if not quality['accepted']:
+        return rejection(quality)
+    rgb = Image.fromarray(pixels)
     if not matlab_exe(): raise RuntimeError('MATLAB was not found. Set MATLAB_EXE as explained in START_HERE.md.')
     if not LOCK.acquire(blocking=False): raise RuntimeError('Another image is being processed. Please wait.')
     try:
         with tempfile.TemporaryDirectory(prefix='retina_') as d:
             d=Path(d); rgb.save(d/'input.png')
-            env=os.environ.copy(); env['DR_JOB_DIR']=str(d); env['DR_PROJECT_DIR']=str(ROOT)
+            env=os.environ.copy(); env['DR_GATE_VERSION']=GATE_VERSION; env['DR_JOB_DIR']=str(d); env['DR_PROJECT_DIR']=str(ROOT)
             command=[matlab_exe()]
             if os.name=='nt': command+=['-wait']
             command+=['-sd',str(ROOT/'matlab'),'-batch','screen_image']
-            run=subprocess.run(command,env=env,capture_output=True,text=True,timeout=300)
+            run=subprocess.run(command,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=300)
             if run.returncode or not (d/'result.json').exists():
-                print(run.stdout[-4000:],run.stderr[-2000:])
+                print("MATLAB job failed, exit code", run.returncode)
                 raise RuntimeError('MATLAB could not finish. Check the server window for toolbox or model errors.')
             result=json.loads((d/'result.json').read_text())
+            if result['quality'].get('accepted') is not True:
+                quality.update(accepted=False, failed_checks=['matlab_quality'],
+                               feedback='MATLAB quality checks failed. Recapture the fundus image.')
+                return rejection(quality)
+            result['quality'].update(gate_version=GATE_VERSION, failed_checks=[])
             for name in ['enhanced','heatmap','vessels']:
                 f=d/(name+'.png')
                 if f.exists(): result[name]='data:image/png;base64,'+base64.b64encode(f.read_bytes()).decode()
@@ -44,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         if self.path=='/api/status':
-            return self.send(200,{'matlab':bool(matlab_exe()),'model':(ROOT/'models/dr_model.mat').exists()})
+            return self.send(200,{'gate_version':GATE_VERSION,'matlab':bool(matlab_exe()),'model':(ROOT/'models/dr_model.mat').exists()})
         allowed={'/':'index.html','/style.css':'style.css','/app.js':'app.js'}
         if self.path not in allowed:return self.send(404,{'error':'Not found'})
         f=ROOT/'web'/allowed[self.path]
@@ -54,10 +61,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin') not in (None,'http://127.0.0.1:5000','http://localhost:5000'):
             return self.send(403,{'error':'Use the local website.'})
         try:
-            size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=15*1024*1024:return self.send(413,{'error':'Choose an image under 15 MB.'})
-            self.send(200,analyze(self.rfile.read(size)))
-        except (ValueError,UnidentifiedImageError,Image.DecompressionBombError) as e:self.send(400,{'error':str(e)})
+            lengths = self.headers.get_all('Content-Length', [])
+            if not lengths:
+                return self.send(411, {'error':'Content-Length is required.'})
+            if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 16:
+                return self.send(400, {'error':'Invalid Content-Length.'})
+            size=int(lengths[0])
+            if not 0<size<=MAX_BYTES:return self.send(413,{'error':'Choose an image under 15 MB.'})
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                return self.send(400, {'error':'Incomplete upload.'})
+            self.send(200,analyze(raw))
+        except UploadError as e:self.send(400,{'error':str(e)})
         except subprocess.TimeoutExpired:self.send(504,{'error':'MATLAB exceeded 5 minutes. Check MATLAB and try again.'})
         except RuntimeError as e:self.send(503,{'error':str(e)})
         except Exception:

@@ -1,4 +1,6 @@
 function screen_image
+% Only the local Python bridge performs the colour fundus admission checks.
+assert(strcmp(getenv('DR_GATE_VERSION'),'fundus-v1'),'Submit the image through server.py.');
 job=getenv('DR_JOB_DIR'); root=getenv('DR_PROJECT_DIR');
 I=imread(fullfile(job,'input.png')); [J,q]=preprocess_fundus(I);
 r=struct('status','Quality assessment only','quality',q,'grade',[], 'label','','score',[], 'note','Research prototype. Clinical validation is pending.');
@@ -21,8 +23,8 @@ else
         map=gradCAM(S.net,J,label); map=imresize(rescale(map),[224 224]);
         colors=ind2rgb(uint8(map*255),jet(256)); overlay=.6*im2double(J)+.4*colors;
         imwrite(overlay,fullfile(job,'heatmap.png'));
-    catch ME
-        r.note=[r.note ' Grad-CAM unavailable: ' ME.message];
+    catch
+        r.note=[r.note ' Grad-CAM unavailable.'];
     end
 end
 % jsonencode represents empty arrays as []; explicitly use JSON null for missing grades.

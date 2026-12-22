@@ -12,8 +12,16 @@ class Checks(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'too small'):server.analyze(b.getvalue())
  def test_no_matlab(self):
   b=io.BytesIO();Image.new('RGB',(224,224)).save(b,format='PNG')
-  with patch.object(server,'matlab_exe',return_value=None):
+  with patch.object(server,'inspect_fundus',return_value={'accepted':True}), patch.object(server,'matlab_exe',return_value=None):
    with self.assertRaisesRegex(RuntimeError,'not found'):server.analyze(b.getvalue())
+ def test_reject_before_matlab(self):
+  b=io.BytesIO()
+  Image.effect_noise((320,320),50).convert('RGB').save(b,format='JPEG')
+  with patch.object(server.subprocess,'run') as run:
+   result=server.analyze(b.getvalue())
+   run.assert_not_called()
+   self.assertIsNone(result['grade'])
+   self.assertFalse(result['quality']['accepted'])
  def test_routes(self):
   s=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
   t=threading.Thread(target=s.serve_forever,daemon=True);t.start();base=f'http://127.0.0.1:{s.server_port}'
