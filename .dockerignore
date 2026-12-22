@@ -1,0 +1,13 @@
+*
+!Dockerfile
+!requirements.txt
+!server.py
+!inference.py
+!preprocessing.py
+!screening_policy.py
+!fundus.py
+!web/
+!models/
+models/*
+!models/dr_model.onnx
+!models/manifest.json
