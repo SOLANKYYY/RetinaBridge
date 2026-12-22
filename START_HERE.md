@@ -20,10 +20,11 @@ Run `docker compose up --build --wait` from the repository root. Open [readiness
 
 ## Check the upload flow
 
-1. Use an ordinary photo. The site should ask for a full-colour fundus image and withhold the report.
-2. Use an authorised retinal camera photograph with visible vessels and a dark rim. It must be PNG or JPEG, at least 224 pixels on each axis, at most 25 million pixels and no larger than 15 MiB.
-3. Check that an inconclusive result has no grade. A numerical result is a research model output requiring human review.
-4. Replace the file. The old grade, overlays and print action should disappear.
+1. Open **Image evaluation**. Choose an authorised PNG or JPEG, confirm permission and select **Evaluate image**. No patient form is required.
+2. Try a normal photo such as a coffee cup. Expect **No retinal image detected**, with no grade or printable report.
+3. Choose a de-identified colour fundus photo showing the retinal field and vessels. Use the original size. Large images are resized locally. Small files must still contain enough detail. If the label is available, choose its known grade to compare the prediction.
+4. Check that poor quality or an inconclusive model result withholds the grade. A prediction requires human review.
+5. Replace the file. The previous grade, overlays, reference and print action should clear. Select **Patient screening** to test the separate intake workflow.
 
 ## Optional MATLAB workflow
 

@@ -92,9 +92,15 @@ The project demonstrates this workflow. It does not establish rural clinical eff
 
 ## Current features
 
+### Image evaluation
+
+The dashboard opens in **Image evaluation**. Choose one authorised, de-identified fundus photograph, optionally select its known grade (0–4), confirm authorisation and click **Evaluate image**. A known grade stays in the browser and can be changed without rerunning inference. A match on a single image cannot measure accuracy. Use the [cohort evaluator](AUDIT.md#data-and-evaluation) for aggregate results.
+
+If the retinal checks fail, the page displays **No retinal image detected**. A separate **Image quality too low** message covers quality failures without an identity failure. Both paths clear any previous grade, visual evidence and print action.
+
 ### Patient intake
 
-The form captures:
+Select **Patient screening** for a report with fictional case details. The form captures the following fields.
 
 - Patient name or alias and case reference.
 - Age, gender, optional contact information, and selected eye.
@@ -111,9 +117,9 @@ The form checks required fields and some consistency conditions, such as diabete
 ### Image upload and quality review
 
 - PNG and JPEG selection, drag-and-drop, preview, and replacement.
-- Minimum image dimensions of 224 × 224 pixels.
-- Maximum accepted upload size of 15 MiB at the application layer.
-- Maximum decoded image size of 25 million pixels.
+- No fixed minimum dimensions. The model still uses 224 × 224 RGB. The report flags images that require enlargement, which cannot restore detail.
+- The browser keeps the original preview. For files above 4 MiB or 25 million pixels, it prepares a PNG copy with the aspect ratio preserved and a longest edge up to 1,024 pixels.
+- Direct API requests retain a 15 MiB body cap and 25 million decoded pixels for resource protection. Browser decoding and device memory also limit very large originals.
 - Experimental framing, fundus colour, vessel pattern, glare, brightness, focus and coverage checks.
 - Recapture feedback when quality thresholds are not met.
 
@@ -168,15 +174,15 @@ No React, Next.js, PostgreSQL, MongoDB, external AI API, or MATLAB Runtime is re
 
 ## Screening workflow
 
-1. **Enter patient details.** Complete the intake form and demonstration/consent confirmation.
+1. **Choose a workflow.** Use Image evaluation for a sample or Patient screening for case intake. Confirm authorisation before submission.
 2. **Choose a fundus image.** The browser checks basic type, dimensions, and size, then shows a preview.
-3. **Submit the image.** JavaScript sends the raw file bytes to `/api/screen` on the frontend domain.
+3. **Submit the image.** JavaScript sends only the original or resized image bytes to `/api/screen` on the frontend domain.
 4. **Forward to Render.** Vercel rewrites the request to the corresponding backend endpoint.
 5. **Validate the upload.** The backend decodes the file, limits dimensions and measures field shape, colour, exposure and detail.
 6. **Apply the fundus checks.** Rejected images skip enhancement and inference. The browser clears the grade, evidence and print action.
 7. **Run inference.** Enhance accepted images and use the loaded ONNX model. If the top score is below 0.50 or the lead over the next score is below 0.05, withhold the grade and request manual review. These provisional rules need validation.
 8. **Generate visual evidence.** The backend computes model attention and experimental vessel candidates.
-9. **Review the report.** The browser displays results alongside intake details. A human reviewer adds observations.
+9. **Review the report.** The browser shows a reference comparison if supplied or the intake details in patient mode. A human reviewer adds observations.
 10. **Print or save.** The browser generates the printed report or PDF through its print dialog.
 
 The model is loaded once per Python process, rather than starting MATLAB for each scan. The current service permits one active screening request per process and returns a busy response for overlapping scans.
@@ -558,13 +564,14 @@ Readiness returns 200 after model verification and warm-up. Use this endpoint fo
 {
   "model": true,
   "runtime": "ONNX Runtime CPU",
-  "gate_version": "fundus-v1",
+  "gate_version": "fundus-v2",
+  "image_policy": "adaptive-size-v1",
   "policy_version": "demo-v1",
-  "migration_validated": false
+  "evaluation_validated": false
 }
 ```
 
-`migration_validated: false` remains intentional: two successful paired samples do not establish complete migration validation.
+The status field `evaluation_validated` replaces `migration_validated`. It remains false until the full pipeline has independent validation.
 
 ### `POST /api/screen`
 
@@ -577,7 +584,7 @@ Principal response fields:
 
 | Field | Meaning |
 |---|---|
-| `quality` | Gate version, named failed checks, focus, brightness, coverage, acceptance and feedback |
+| `quality` | Received dimensions, upscaling flag, gate version, failed checks, focus, brightness, coverage, acceptance and feedback |
 | `grade` | Integer 0–4, or null when no grade is issued |
 | `label` | Predicted class name |
 | `score` | Top softmax score, or null |
@@ -588,7 +595,7 @@ Principal response fields:
 | `request_id`, `created_at` | Request correlation and timestamp |
 | `model_hash`, `preprocessing_hash`, `policy_version` | Version information for reproducibility |
 | `status` | Processing/review status |
-| `note` | Interpretation and migration limitations |
+| `note` | Interpretation and evaluation limitations |
 | `attention_method` | Method label when an accepted scan returns attention |
 
 HTTP error codes include `400` for invalid input, `403` for origin mismatch, `413` for excessive upload size, `429` for a busy server or exhausted demo budget, and `500` for unexpected processing failures. A quality-rejected but otherwise valid upload returns a normal JSON response with a null grade; it is not interpreted as a negative diagnosis.
