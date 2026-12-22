@@ -1,0 +1,22 @@
+{
+  "model_id": "dr-resnet18-onnx",
+  "model_sha256": "4c068e7289376f56c72d34ac6d5c56c905ae12be23c850b2fbdf36748af819de",
+  "classes": [
+    "No DR",
+    "Mild",
+    "Moderate",
+    "Severe",
+    "Proliferative"
+  ],
+  "input": "RGB NCHW float32 0..255, 224x224",
+  "preprocessing_version": "lab-clahe-v1",
+  "preprocessing_sha256": "58f41dc461ed295b08b0eb431b8b44d6115f342beb29c98f1e767f2da07f11f1",
+  "gate_version": "fundus-v1",
+  "gate_sha256": "7d56affc62765490e2791e99c55f476f43c36e439dba60d33d68e2a214892b46",
+  "policy_version": "demo-v1",
+  "minimum_top_score": 0.5,
+  "minimum_margin": 0.05,
+  "calibration": null,
+  "split_sha256": null,
+  "validated_metrics": null
+}

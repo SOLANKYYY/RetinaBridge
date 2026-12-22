@@ -10,9 +10,11 @@ import onnxruntime as ort
 import onnx
 from PIL import Image
 from fundus import decode, inspect_fundus, rejection
+from preprocessing import enhance
+from screening_policy import MANIFEST, abstain
 
 MODEL = Path(__file__).resolve().parent / 'models' / 'dr_model.onnx'
-LABELS = ['No DR', 'Mild', 'Moderate', 'Severe', 'Proliferative']
+LABELS = MANIFEST['classes']
 Image.MAX_IMAGE_PIXELS = 25_000_000
 cv2.setNumThreads(1)
 
@@ -23,7 +25,7 @@ class Predictor:
         options.inter_op_num_threads = 1
         # This analytic Grad-CAM is specific to the verified GAP -> linear head.
         # Refuse a different model until its graph has been checked explicitly.
-        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != '4c068e7289376f56c72d34ac6d5c56c905ae12be23c850b2fbdf36748af819de':
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != MANIFEST['model_sha256']:
             raise ValueError('Model changed: verify the Grad-CAM head before using this build.')
         graph = onnx.load(str(path))
         tensors = {t.name: onnx.numpy_helper.to_array(t) for t in graph.graph.initializer}
@@ -113,20 +115,6 @@ def preprocess(rgb):
     return enhance(rgb), inspect_fundus(rgb)
 
 
-def enhance(rgb):
-    """Approximate port. Resize and Lab/CLAHE rounding differ from MATLAB."""
-    # Pillow bicubic downsampling includes filtering, but is not MATLAB imresize.
-    resized = np.array(Image.fromarray(rgb).resize((224, 224), Image.Resampling.BICUBIC))
-    lab = cv2.cvtColor(resized.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
-    light = np.rint(np.clip(lab[:, :, 0] / 100, 0, 1) * 255).astype(np.uint8)
-    # OpenCV's clipLimit units differ from MATLAB's. This is a candidate only.
-    light = cv2.createCLAHE(clipLimit=2.56, tileGridSize=(8, 8)).apply(light)
-    lab[:, :, 0] = cv2.GaussianBlur(light.astype(np.float32) / 255, (3, 3), .4,
-                                  borderType=cv2.BORDER_REPLICATE) * 100
-    out = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
-    enhanced = np.rint(np.clip(out, 0, 1) * 255).astype(np.uint8)
-    return enhanced
-
 def png_data(rgb):
     out = io.BytesIO()
     Image.fromarray(rgb).save(out, format='PNG')
@@ -146,6 +134,10 @@ def analyze(raw, predictor):
                        'Grad-CAM explains the predicted class logit at res5b_relu; it is not lesion evidence. '
                        'Vessel candidates are experimental green-channel filtering, not validated segmentation.')
     scores, overlay, positive = predictor.attention(enhanced)
+    if abstain(scores):
+        result.update(abstention_reason='uncertain_prediction', status='Manual review required',
+                      note='The model scores were inconclusive. No grade was issued. Request manual review.')
+        return result
     grade = int(np.argmax(scores))
     result.update(grade=grade, label=LABELS[grade], score=float(scores[grade]),
                   heatmap=png_data(overlay),
