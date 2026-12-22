@@ -6,13 +6,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, request, send_from_directory
-from PIL import Image, UnidentifiedImageError
+from fundus import UploadError, GATE_VERSION, MAX_BYTES
 from werkzeug.exceptions import HTTPException
 from inference import Predictor, analyze
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=None)
-app.config['MAX_CONTENT_LENGTH'] = 15 * 1024 * 1024
+app.config['MAX_CONTENT_LENGTH'] = MAX_BYTES
 LOCK = threading.Lock()
 predictor = Predictor()
 PASSWORD = ''  # Public demonstration: no password required.
@@ -48,7 +48,7 @@ def health():
 
 @app.get('/api/status')
 def status():
-    return jsonify(model=True, runtime='ONNX Runtime CPU', migration_validated=False)
+    return jsonify(model=True, runtime='ONNX Runtime CPU', migration_validated=False, gate_version=GATE_VERSION)
 
 @app.get('/')
 def index():
@@ -69,7 +69,7 @@ def screen():
         if not raw:
             return jsonify(error='Choose an image first.'), 400
         return jsonify(analyze(raw, predictor))
-    except (ValueError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+    except UploadError as exc:
         return jsonify(error=str(exc)), 400
     finally:
         LOCK.release()

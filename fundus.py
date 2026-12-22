@@ -1,0 +1,117 @@
+"""Conservative colour-fundus upload checks shared by both demo servers.
+
+A heuristic can reject plausible photographs or accept lookalikes. It cannot
+establish anatomy, image gradability or clinical fitness.
+"""
+import io
+
+import cv2
+import numpy as np
+from PIL import Image
+
+GATE_VERSION = 'fundus-v1'
+MAX_PIXELS = 25_000_000
+MAX_BYTES = 15 * 1024 * 1024
+
+
+class UploadError(ValueError):
+    """Safe to display to the uploader."""
+
+
+def decode(raw):
+    if not raw or len(raw) > MAX_BYTES:
+        raise UploadError('Choose a non-empty PNG or JPEG up to 15 MB.')
+    try:
+        with Image.open(io.BytesIO(raw), formats=('PNG', 'JPEG')) as image:
+            if min(image.size) < 224:
+                raise UploadError('Image too small. Use at least 224 × 224 pixels.')
+            if image.width * image.height > MAX_PIXELS:
+                raise UploadError('Use an image with at most 25 million pixels.')
+            if getattr(image, 'is_animated', False):
+                raise UploadError('Upload one still fundus photograph.')
+            if 'A' in image.getbands() or 'transparency' in image.info:
+                if image.convert('RGBA').getchannel('A').getextrema()[0] < 255:
+                    raise UploadError('Use an opaque colour fundus photograph.')
+            return np.asarray(image.convert('RGB'))
+    except UploadError:
+        raise
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        raise UploadError('Cannot read this file. Choose a valid PNG or JPEG.') from exc
+
+
+def vessel_pattern(green, field):
+    # Exclude the camera rim. Look for connected dark lines across the field,
+    # rather than counting the sharp edge of a coloured circle as detail.
+    interior = cv2.erode(field, np.ones((17, 17), np.uint8)).astype(bool)
+    if not interior.any():
+        return False
+    smoothed = cv2.GaussianBlur(green, (3, 3), .8)
+    response = cv2.morphologyEx(smoothed, cv2.MORPH_BLACKHAT,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+    lines = (response >= max(6, np.percentile(response[interior], 94))) & interior
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(lines.astype('uint8'))
+    spans = stats[:, cv2.CC_STAT_WIDTH:cv2.CC_STAT_HEIGHT + 1].max(axis=1)
+    areas = stats[:, cv2.CC_STAT_AREA]
+    long = (spans >= 18) & (areas >= 25) & (areas < 24 * spans)
+    long[0] = False
+    network = long[labels]
+    # Reject unstructured noise, blank discs and isolated marks.
+    return (network.sum() >= .006 * interior.sum()
+            and (response[interior] > 12).mean() < .18
+            and np.count_nonzero(long) >= 3)
+
+
+def inspect_fundus(rgb):
+    # Bound intermediate arrays even for very large camera frames.
+    height, width = rgb.shape[:2]
+    scale = 448 / max(height, width)
+    frame = cv2.resize(rgb, (max(1, round(width * scale)), max(1, round(height * scale))),
+                       interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+    field = (gray > .06).astype(np.uint8)
+    mask = field.astype(bool)
+    coverage = float(mask.mean())
+    brightness = float(gray[mask].mean()) if mask.any() else 0.
+    inner = cv2.erode(field, np.ones((9, 9), np.uint8)).astype(bool)
+    lap = cv2.Laplacian(gray, cv2.CV_32F)
+    focus = float(lap[inner].var()) if inner.any() else 0.
+    failed = []
+    if coverage <= .25:
+        failed.append('coverage')
+    if not .08 < brightness < .92:
+        failed.append('exposure')
+    if focus <= .00003:
+        failed.append('focus')
+
+    # A centred, roughly circular field may be clipped at the top and bottom.
+    h, w = field.shape
+    yy, xx = np.ogrid[:h, :w]
+    radius = np.hypot((xx + .5 - w/2), (yy + .5 - h/2))
+    corners = field[np.ix_(np.abs(np.arange(h)+.5-h/2) > .4*h,
+                           np.abs(np.arange(w)+.5-w/2) > .4*w)]
+    centre = mask[radius < .36 * min(w, h)]
+    if (min(w, h) < .5 * max(w, h) or coverage > .955
+            or corners.mean() > .43 or not centre.size or centre.mean() < .95):
+        failed.append('field_of_view')
+    red, green, blue = cv2.split(frame.astype(np.float32))
+    warm = (red > green * 1.12) & (green > blue * 1.02) & (red - blue > 20)
+    if not mask.any() or warm[mask].mean() < .60:
+        failed.append('fundus_colour')
+    if mask.any() and ((green[mask] > 240) & (blue[mask] > 220)).mean() > .015:
+        failed.append('glare')
+    if not failed and not vessel_pattern(frame[:, :, 1], field):
+        failed.append('vessel_pattern')
+    feedback = 'Experimental checks passed. A reviewer must confirm the retinal field.'
+    if {'field_of_view', 'fundus_colour', 'vessel_pattern'} & set(failed):
+        feedback = ('Could not verify a retinal image. Upload one full-colour fundus '
+                    'photograph showing the retinal field and vessels. No grade was issued.')
+    elif failed:
+        feedback = 'Check focus, lighting and framing. Upload a clearer fundus photograph. No grade was issued.'
+    return dict(accepted=not failed, failed_checks=failed, gate_version=GATE_VERSION,
+                coverage=coverage, brightness=brightness, focus=focus, feedback=feedback)
+
+
+def rejection(quality):
+    return dict(quality=quality, grade=None, score=None, label='', heatmap=None,
+                enhanced=None, vessels=None, status='Image rejected',
+                abstention_reason='image_rejected', note=quality['feedback'])

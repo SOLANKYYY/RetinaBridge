@@ -1,7 +1,6 @@
 """ONNX inference candidate. Python enhancement is NOT yet MATLAB-equivalent."""
 import base64
 import io
-import os
 import hashlib
 from pathlib import Path
 
@@ -10,6 +9,7 @@ import numpy as np
 import onnxruntime as ort
 import onnx
 from PIL import Image
+from fundus import decode, inspect_fundus, rejection
 
 MODEL = Path(__file__).resolve().parent / 'models' / 'dr_model.onnx'
 LABELS = ['No DR', 'Mild', 'Moderate', 'Severe', 'Proliferative']
@@ -108,32 +108,13 @@ def vessel_candidates(enhanced):
     mask = (response > np.maximum(local, 2)) & (green > 0.06*255)
     return mask.astype(np.uint8) * 255
 
-def decode(raw):
-    with Image.open(io.BytesIO(raw)) as im:
-        if im.format not in ('PNG', 'JPEG'):
-            raise ValueError('Choose a PNG or JPEG image.')
-        if min(im.size) < 224 or im.width * im.height > 25_000_000:
-            raise ValueError('Use an image at least 224x224 and at most 25 million pixels.')
-        im.load()
-        return np.array(im.convert('RGB'))
-
 def preprocess(rgb):
-    """Approximate port; resize/CLAHE/Lab rounding differ from MATLAB.
+    """Comparison helper. Screening checks the field before enhancement."""
+    return enhance(rgb), inspect_fundus(rgb)
 
-    The old model's validation metrics do not apply to this pipeline until
-    paired checks and evaluation are completed. Thresholds remain experimental.
-    """
-    gray = (rgb.astype(np.float32) @ np.array([0.298936, 0.587043, 0.114021], np.float32)) / 255
-    mask = gray > 0.04
-    kernel = np.array([[1, 4, 1], [4, -20, 4], [1, 4, 1]], np.float32) / 6
-    lap = cv2.filter2D(gray, -1, kernel, borderType=cv2.BORDER_REPLICATE)
-    coverage = float(mask.mean())
-    brightness = float(gray[mask].mean()) if mask.any() else 0.
-    focus = float(lap[mask].var(ddof=1)) if mask.sum() > 1 else 0.
-    accepted = coverage > .25 and .08 < brightness < .92 and focus > .00003
-    quality = dict(coverage=coverage, brightness=brightness, focus=focus, accepted=accepted,
-                   feedback=('Experimental Python quality checks passed; confirm fundus identity.'
-                             if accepted else 'Recapture: check focus, lighting and retinal coverage.'))
+
+def enhance(rgb):
+    """Approximate port. Resize and Lab/CLAHE rounding differ from MATLAB."""
     # Pillow bicubic downsampling includes filtering, but is not MATLAB imresize.
     resized = np.array(Image.fromarray(rgb).resize((224, 224), Image.Resampling.BICUBIC))
     lab = cv2.cvtColor(resized.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
@@ -144,7 +125,7 @@ def preprocess(rgb):
                                   borderType=cv2.BORDER_REPLICATE) * 100
     out = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
     enhanced = np.rint(np.clip(out, 0, 1) * 255).astype(np.uint8)
-    return enhanced, quality
+    return enhanced
 
 def png_data(rgb):
     out = io.BytesIO()
@@ -152,7 +133,11 @@ def png_data(rgb):
     return 'data:image/png;base64,' + base64.b64encode(out.getvalue()).decode('ascii')
 
 def analyze(raw, predictor):
-    enhanced, quality = preprocess(decode(raw))
+    rgb = decode(raw)
+    quality = inspect_fundus(rgb)
+    if not quality['accepted']:
+        return rejection(quality)
+    enhanced = enhance(rgb)
     result = dict(quality=quality, grade=None, label='', score=None,
                   enhanced=png_data(enhanced), heatmap=None,
                   vessels=png_data(vessel_candidates(enhanced)),
@@ -160,13 +145,12 @@ def analyze(raw, predictor):
                   note='ONNX migration test only. Python enhancement is not yet validated against MATLAB. '
                        'Grad-CAM explains the predicted class logit at res5b_relu; it is not lesion evidence. '
                        'Vessel candidates are experimental green-channel filtering, not validated segmentation.')
-    if quality['accepted']:
-        scores, overlay, positive = predictor.attention(enhanced)
-        grade = int(np.argmax(scores))
-        result.update(grade=grade, label=LABELS[grade], score=float(scores[grade]),
-                      heatmap=png_data(overlay),
-                      attention_method='Analytic logit Grad-CAM',
-                      status='Experimental prediction — pending review')
-        if not positive:
-            result['note'] += ' No positive class attention was found; the attention view is uncoloured.'
+    scores, overlay, positive = predictor.attention(enhanced)
+    grade = int(np.argmax(scores))
+    result.update(grade=grade, label=LABELS[grade], score=float(scores[grade]),
+                  heatmap=png_data(overlay),
+                  attention_method='Analytic logit Grad-CAM',
+                  status='Experimental prediction — pending review')
+    if not positive:
+        result['note'] += ' No positive class attention was found; the attention view is uncoloured.'
     return result

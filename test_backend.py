@@ -23,14 +23,30 @@ class BackendChecks(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.assertFalse(response.json['quality']['accepted'])
         self.assertIsNone(response.json['grade'])
-    def test_synthetic_execution_only(self):
-        # Deliberately NOT a fundus image; proves execution, not medical validity.
-        rgb=np.random.default_rng(3).integers(0,256,(300,300,3),dtype=np.uint8)
-        response=self.post(encode(rgb))
-        self.assertEqual(response.status_code,200)
-        self.assertIn(response.json['grade'],range(5))
-        self.assertTrue(response.json['heatmap'].startswith('data:image/png;base64,'))
-        self.assertTrue(response.json['vessels'].startswith('data:image/png;base64,'))
+    def test_wrong_inputs_never_run_classifier(self):
+        noise = np.random.default_rng(3).integers(0, 256, (300,300,3), dtype=np.uint8)
+        document = np.full_like(noise, 255)
+        document[20:280:8, 20:280] = 0
+        disk = np.zeros_like(noise)
+        y, x = np.ogrid[-150:150, -150:150]
+        disk[x*x+y*y < 145**2] = [185, 92, 41]
+        for rgb in (noise, document, disk):
+            with self.subTest(), patch.object(server.predictor, 'attention') as classify:
+                response = self.post(encode(rgb))
+                self.assertEqual(response.status_code, 200)
+                classify.assert_not_called()
+                self.assertFalse(response.json['quality']['accepted'])
+                self.assertTrue(response.json['quality']['failed_checks'])
+                for name in ('grade', 'score', 'heatmap', 'vessels', 'enhanced'):
+                    self.assertIsNone(response.json[name])
+
+    def test_corrupt_and_transparent(self):
+        data = encode(np.zeros((300, 300, 4), np.uint8))
+        for raw in (data, data[:60], b'not a photo'):
+            response = self.post(raw)
+            self.assertEqual(response.status_code, 400)
+            self.assertNotIn('BytesIO', response.json['error'])
+
     def test_input_and_origin(self):
         self.assertEqual(self.post(b'bad').status_code,400)
         self.assertEqual(self.post(b'bad','https://other.example').status_code,403)
