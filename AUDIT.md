@@ -32,8 +32,8 @@ Both stored reports use 548 images with 223 referable cases. The earlier JSON ha
 
 ## Deployment cutover
 
-1. Keep the current deployment branch until the main build is healthy. The legacy deploy-onnx service ignored DEMO_PASSWORD. To keep the same access behaviour, main reads only RETINABRIDGE_DEMO_PASSWORD for optional Basic authentication. For a private demo set the new variable before deployment and verify unauthenticated requests receive 401.
-2. Point the existing Render service at main. Keep PUBLIC_ORIGIN set to the exact production frontend origin. Use /readyz for readiness.
-3. Point the Vercel production environment at main with web as its root. Confirm the production alias serves the intended commit.
-4. Check /api/status for fundus-v1 and demo-v1 through the public domain. Test a rejected ordinary photo, a fundus image and another rejection. Check that no stale grade is visible.
-5. Verify the previous deployment branch has no unique commits and no host still tracks it before removal.
+On 22 December 2026, Render and Vercel were set to deploy from `main`. The retired `deploy-onnx` branch had no unique commits. Its last commit, [251e550](https://github.com/SOLANKYYY/RetinaBridge/commit/251e55043dfd9525bdae5f459390b920409fd7bd), remains in the history of `main`.
+
+The Render service builds from the repository root. Vercel serves `web/` and proxies `/api/*` to Render. Use `RETINABRIDGE_DEMO_PASSWORD` for optional Basic authentication. The original public demo ignored the old `DEMO_PASSWORD` setting.
+
+After deployment, check [Render readiness](https://retinabridge.onrender.com/readyz) and [the public API status](https://retina-bridge.vercel.app/api/status). Verify that an ordinary photograph receives no grade, an authorised fundus sample reaches the model and a subsequent rejection clears the previous report.

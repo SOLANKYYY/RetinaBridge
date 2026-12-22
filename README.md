@@ -379,7 +379,7 @@ See [verification results](TEST_RESULTS.md) and the [audit checklist](AUDIT.md) 
 
 ## Repository branches and structure
 
-Use **main** for all development. It contains the full histories of both the MATLAB project and the ONNX deployment. Existing hosting services may still track the legacy branch until their production settings are switched.
+Use **main** for all development. It contains the full histories of both the MATLAB project and the ONNX deployment. Render and Vercel both track `main` for production. The merged `deploy-onnx` branch has been removed.
 
 ```text
 server.py                       Flask routes, origin checks, public-demo access
@@ -499,7 +499,7 @@ Use one worker initially. The processing lock is per process, and additional wor
 | Output directory | `.` |
 | Frontend environment variables | None required for this configuration |
 
-For an existing site, follow the [cutover checklist](AUDIT.md#deployment-cutover) and verify both hosting services before removing the legacy branch.
+See the [deployment record](AUDIT.md#deployment-cutover) for the production branch and verification steps.
 
 The file `web/vercel.json` contains the external rewrite:
 
