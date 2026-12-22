@@ -31,3 +31,8 @@
   .pageheading .connection{margin-top:15px}
 }
 @media print{.topbar,.inputpanel{display:none!important}}
+
+#rejection{border-left:4px solid #b04c38;padding:26px}
+#rejection h3{color:#8e321f;margin:0;font-size:22px}
+#rejection p{color:var(--muted);line-height:1.6;margin:12px 0 20px}
+@media print{#rejection{display:none!important}}

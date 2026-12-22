@@ -41,6 +41,8 @@ async function status() {
 $('refresh-status').onclick=status;status();
 function clearReport(){
  displayedGrade = null;
+ $('rejection').hidden = true;
+ $('rejection-reason').textContent = $('rejection-detail').textContent = '';
  $('comparison').hidden = true;
  $('comparison').textContent = $('report-size').textContent = '';
  $('evidence-grid').replaceChildren();
@@ -131,6 +133,7 @@ async function selectFile(chosen) {
   }
 }
 
+$('retry-image').onclick = () => { $('file').value = ''; $('file').click(); };
 $('file').onchange=e=>selectFile(e.target.files[0]);
 $('remove').onclick=()=>{$('file').value='';selectFile(null)};
 $('dropzone').ondragover=e=>{e.preventDefault();if(!busy)$('dropzone').classList.add('drag')};
@@ -169,7 +172,7 @@ function validImage(value){return typeof value==='string'&&value.startsWith('dat
 function updateReview(){$('review-status').textContent=$('disposition').selectedIndex===0?'Awaiting review':'Review entered';$('printed-review').textContent=`Reviewer: ${$('reviewer-name').value.trim()||'Not specified'}\nStatus: ${$('disposition').value}\n\n${$('notes').value.trim()||'No reviewer observations entered.'}`}
 $('disposition').onchange=updateReview;$('notes').oninput=updateReview;$('reviewer-name').oninput=updateReview;
 const checkNames = {
-  field_of_view: 'framing', fundus_colour: 'retinal colour', vessel_pattern: 'visible vessels',
+  field_of_view: 'framing', fundus_colour: 'retinal colour', colour_variation: 'colour variation', vessel_pattern: 'visible vessels',
   focus: 'focus', exposure: 'lighting', glare: 'glare', coverage: 'field coverage',
   matlab_quality: 'image quality'
 };
@@ -191,14 +194,22 @@ $('run').onclick = async () => {
     const result = await response.json().catch(() => null);
     if (!response.ok) throw Error(result?.error || 'Screening unavailable. Please retry.');
     const quality = result?.quality;
-    if (quality?.gate_version !== 'fundus-v1' || !Array.isArray(quality.failed_checks)) {
+    if (quality?.gate_version !== 'fundus-v2' || !Array.isArray(quality.failed_checks)) {
       throw Error('Retinal image checks unavailable. No grade was issued. Please retry later.');
     }
     if (quality.accepted !== true || quality.failed_checks.length) {
       const checks = quality.failed_checks.map(key => checkNames[key]).filter(Boolean);
-      const detail = checks.length ? ' Check ' + checks.join(', ') + '.' : '';
-      message((quality.feedback || 'Image rejected. No grade was issued.') + detail, true);
-      $('message').scrollIntoView({block: 'nearest'});
+      const identity = ['field_of_view', 'fundus_colour', 'colour_variation', 'vessel_pattern'];
+      const unverified = identity.some(key => quality.failed_checks.includes(key));
+      $('empty').hidden = true;
+      $('rejection-reason').textContent = unverified ? 'No retinal image detected' : 'Image quality too low';
+      $('rejection-detail').textContent = unverified
+        ? 'Choose a colour fundus photograph with the retinal field and vessels visible.'
+        : 'Try a clearer, evenly lit fundus photograph.';
+      if (checks.length) $('rejection-detail').textContent += ' Check ' + checks.join(', ') + '.';
+      $('rejection').hidden = false;
+      message('No grade was issued. Choose another image.', true);
+      $('message').scrollIntoView({block: 'start'});
       return;
     }
     if (result.abstention_reason || !Number.isInteger(result.grade) || result.grade < 0 || result.grade > 4) {

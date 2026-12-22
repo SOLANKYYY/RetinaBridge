@@ -56,6 +56,10 @@
 <section class="reviewpanel">
 <div class="reviewheading"><div><p id="review-step" class="eyebrow">02 / RESULTS</p><h2>Image assessment</h2></div><button id="print" class="outline" disabled>Print / Save PDF</button></div>
 <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+<section id="rejection" class="panel" role="alert" hidden>
+<h3 id="rejection-reason"></h3><p id="rejection-detail"></p>
+<button type="button" class="outline" id="retry-image">Choose another image</button>
+</section>
 <div id="empty" class="empty panel"><span class="emptylabel">READY WHEN YOU ARE</span><h3>Start with a retinal image</h3><p>Choose a colour fundus photograph in its original size. Only images that pass the retinal and quality checks can receive a grade.</p><div class="emptysteps"><span><b>01</b> Choose image</span><span><b>02</b> Assess quality</span><span><b>03</b> Review findings</span></div><small>Small or blurry images may lack enough detail.</small></div>
 <article id="report" hidden>
 <div class="reportbrand"><strong>RetinaBridge</strong><span>Retinal screening report · Research prototype</span></div>

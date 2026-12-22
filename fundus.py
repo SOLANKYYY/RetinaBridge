@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-GATE_VERSION = 'fundus-v1'
+GATE_VERSION = 'fundus-v2'
 # Bounds for untrusted HTTP requests. The browser prepares large files locally.
 MAX_PIXELS = 25_000_000
 TRANSFER_EDGE = 1024
@@ -76,6 +76,22 @@ def vessel_pattern(green, field):
             and np.count_nonzero(long) >= 3)
 
 
+def has_colour_variation(frame, field):
+    """Reject nearly single-tint discs even when texture resembles dark vessels."""
+    # Suppress JPEG noise and exclude the camera rim and clipped red highlights.
+    usable = field & (frame[:, :, 0] < 250).astype(np.uint8)
+    interior = cv2.erode(usable, np.ones((21, 21), np.uint8)).astype(bool)
+    red, green, _ = cv2.split(cv2.GaussianBlur(frame, (21, 21), 4.))
+    interior &= red > 40
+    if not interior.any():
+        return False
+    # A tinted grayscale picture has an almost constant green-to-red ratio.
+    # This is a provisional rejection rule, not an anatomical detector.
+    ratio = green[interior].astype(np.float32) / red[interior]
+    low, high = np.percentile(ratio, (10, 90))
+    return high - low >= .03
+
+
 def inspect_fundus(rgb):
     # Bound intermediate arrays even for very large camera frames.
     height, width = rgb.shape[:2]
@@ -114,14 +130,16 @@ def inspect_fundus(rgb):
         failed.append('fundus_colour')
     if mask.any() and ((green[mask] > 240) & (blue[mask] > 220)).mean() > .015:
         failed.append('glare')
+    if not failed and not has_colour_variation(frame, field):
+        failed.append('colour_variation')
     if not failed and not vessel_pattern(frame[:, :, 1], field):
         failed.append('vessel_pattern')
     feedback = 'Experimental checks passed. A reviewer must confirm the retinal field.'
-    if {'field_of_view', 'fundus_colour', 'vessel_pattern'} & set(failed):
-        feedback = ('Could not verify a retinal image. Upload one full-colour fundus '
-                    'photograph showing the retinal field and vessels. No grade was issued.')
+    if {'field_of_view', 'fundus_colour', 'colour_variation', 'vessel_pattern'} & set(failed):
+        feedback = ('No retinal image detected. Upload a colour fundus '
+                    'photograph with the retinal field and vessels visible. No grade was issued.')
     elif failed:
-        feedback = 'Check focus, lighting and framing. Upload a clearer fundus photograph. No grade was issued.'
+        feedback = 'Image quality too low. Try a clearer, evenly lit fundus photograph. No grade was issued.'
     return dict(input_width=width, input_height=height, upscaled=min(width, height) < 224,
                 accepted=not failed, failed_checks=failed, gate_version=GATE_VERSION,
                 coverage=coverage, brightness=brightness, focus=focus, feedback=feedback)

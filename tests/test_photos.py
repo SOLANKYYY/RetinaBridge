@@ -26,7 +26,9 @@ class PhotoChecks(unittest.TestCase):
 
     def test_ordinary_photographs(self):
         with patch.object(server.predictor, 'attention') as predict:
-            for photo in (data.astronaut, data.coffee, data.chelsea, data.camera, data.rocket):
+            for photo in (data.astronaut, data.coffee, data.chelsea, data.camera, data.rocket,
+                          data.coins, data.moon, data.brick, data.clock, data.page,
+                          data.hubble_deep_field, data.immunohistochemistry):
                 with self.subTest(photo=photo.__name__):
                     result = self.post(photo(), 'JPEG')
                     self.assertEqual(result.status_code, 200)
@@ -81,3 +83,25 @@ class PhotoChecks(unittest.TestCase):
             self.assertEqual(report['inputs_below_model_size'], 1)
             self.assertEqual(report['abstention_reasons'], {'image_rejected': 1})
             self.assertIn('field_of_view', report['failed_checks'])
+
+    def test_tinted_circular_lookalikes_are_rejected(self):
+        import numpy as np
+        for photo in (data.chelsea, data.moon, data.coins, data.brick, data.clock):
+            with self.subTest(photo=photo.__name__), patch.object(server.predictor, 'attention') as model:
+                frame = photo()
+                gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY) if frame.ndim == 3 else frame
+                h, w = gray.shape
+                mask = np.zeros_like(gray)
+                cv2.circle(mask, (w//2, h//2), int(.47 * min(h, w)), 1, -1)
+                tinted = (gray * mask)[:, :, None] * np.array([1.25, .65, .27])
+                result = self.post(tinted.clip(0, 255).astype('uint8')).json
+                self.assertIn('No retinal image detected', result['quality']['feedback'])
+                self.assertIsNone(result['grade'])
+                model.assert_not_called()
+
+    def test_blurry_retina_gets_quality_feedback(self):
+        with patch.object(server.predictor, 'attention') as model:
+            result = self.post(cv2.GaussianBlur(data.retina(), (0, 0), 24)).json
+            self.assertIsNone(result['grade'])
+            self.assertIn('Image quality too low', result['quality']['feedback'])
+            model.assert_not_called()
