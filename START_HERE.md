@@ -1,126 +1,50 @@
-# RetinaBridge — start here, Om
+# Run RetinaBridge from main
 
-A local MATLAB + Python + browser prototype for SIH problem 26038: Explainable AI for Diabetic Retinopathy Screening in Rural India.
+Use fictional case details and authorised, de-identified images only. The hosted site sends the file to a server. The demo has no patient database.
 
-## 1. What you received
+## Windows
 
-- `web/`: responsive screening website; upload, preview, processing feedback, result images, reviewer notes and print-to-PDF.
-- `server.py`: local Python web server; sends images to MATLAB through `matlab -batch`. No paid AI API or MATLAB Engine Python package is needed. Browser HTTP endpoints are still used to communicate with your own backend.
-- `matlab/`: preprocessing/quality checks, ResNet-18 transfer training, five-class inference, real model Grad-CAM, evaluation, and a Simulink model builder.
-- `check_dataset.py`: identifies missing, corrupted and Git LFS pointer images.
-
-This is a runnable prototype implementation, NOT a trained or clinically validated SIH submission. MATLAB execution could not be tested in the build environment because MATLAB is unavailable. No model weights or accuracy claims are included. Python HTTP/upload checks and JavaScript syntax were tested separately; see TEST_RESULTS.md.
-
-## 2. Keep your dataset where it is
-
-Your dataset should have this layout:
-
-```text
-C:\Users\omnso\Downloads\DR-Screening-MATLAB-main\DR-Screening-MATLAB-main\data\raw\aptos2019\train.csv
-C:\Users\omnso\Downloads\DR-Screening-MATLAB-main\DR-Screening-MATLAB-main\data\raw\aptos2019\train_images\<id_code>.png
-```
-
-Extract RetinaBridge into Downloads as its own folder. Do not overwrite your dataset. If your actual data has a different layout, point the commands below at the folder containing train.csv and train_images.
-
-The uploaded ZIP contains Git LFS pointer text in the .png files. A 131-byte PNG is a pointer, not a retinal photo. Check images on your laptop too. Open one in Photos: it should display a fundus photograph.
-
-If your folder is a real Git clone, `git lfs install` then `git lfs pull` inside that repository may restore the images, provided the remote has the objects and you have access. A downloaded source ZIP is not a Git clone, so those commands alone will not repair it. Alternatively download APTOS from Kaggle, accept its access conditions, extract the actual train_images and train.csv into aptos2019. Do not use sample_submission.csv as ground truth; APTOS test.csv does not provide training labels.
-
-## 3. Start the website first
-
-Install Python and a licensed desktop MATLAB. In PowerShell:
+Clone the project and run the launcher from PowerShell with Python 3.12 installed.
 
 ```powershell
-cd "C:\Users\omnso\Downloads\RetinaBridge"
-python -m pip install -r requirements.txt
-python check_dataset.py "C:\Users\omnso\Downloads\DR-Screening-MATLAB-main\DR-Screening-MATLAB-main\data\raw\aptos2019"
-python server.py
+git clone --branch main https://github.com/SOLANKYYY/RetinaBridge.git
+cd RetinaBridge
+.\START_WINDOWS.bat
 ```
 
-Open http://127.0.0.1:5000 in Chrome. Keep PowerShell open. Ctrl+C stops it. Subsequent launches can use START_WINDOWS.bat.
+The launcher creates a virtual environment, checks dependencies and starts the ONNX backend. Open [localhost](http://127.0.0.1:5000). Press Ctrl+C to stop it.
 
-If MATLAB is not found, in MATLAB run `matlabroot`, then use the corresponding executable in PowerShell before starting the server. Example only—replace the release with yours:
+## Docker
+
+Run `docker compose up --build --wait` from the repository root. Open [readiness](http://127.0.0.1:5000/readyz), then [the dashboard](http://127.0.0.1:5000). Stop with `docker compose down`. The container binds only to loopback and does not include the training data or MATLAB checkpoints.
+
+## Check the upload flow
+
+1. Use an ordinary photo. The site should ask for a full-colour fundus image and withhold the report.
+2. Use an authorised retinal camera photograph with visible vessels and a dark rim. It must be PNG or JPEG, at least 224 pixels on each axis, at most 25 million pixels and no larger than 15 MiB.
+3. Check that an inconclusive result has no grade. A numerical result is a research model output requiring human review.
+4. Replace the file. The old grade, overlays and print action should disappear.
+
+## Optional MATLAB workflow
+
+Use Python 3.12 with the same environment as the ONNX server. Stop the ONNX server first. Run `.\.venv\Scripts\python.exe matlab_server.py` to use the local MATLAB bridge. Set `MATLAB_EXE` to the full MATLAB executable path if it is missing from PATH. The two servers share the same page, upload checks and port. MATLAB requires the Image Processing and Deep Learning toolboxes. Training also needs ResNet-18 support.
+
+For a **new experiment**, point the commands at a private data folder with `train.csv` and `train_images/`. Use a separate working copy for training because `train_dr` writes `models/dr_model.mat`. It does not replace the ONNX model.
 
 ```powershell
-$env:MATLAB_EXE = "C:\Program Files\MATLAB\R2025b\bin\matlab.exe"
-python server.py
+$dataset = Read-Host "Dataset folder"
+.\.venv\Scripts\python.exe check_dataset.py "$dataset"
+.\.venv\Scripts\python.exe prepare_splits.py "$dataset"
+.\.venv\Scripts\python.exe prepare_splits.py "$dataset" --verify
 ```
 
-You do not need Node, React, a database, MATLAB Engine, or a cloud service. This version intentionally runs beside your local MATLAB installation. A hosted website cannot directly access your Windows C: drive or run desktop MATLAB.
-
-## 4. Train your model in MATLAB
-
-Required: Image Processing Toolbox, Deep Learning Toolbox and the ResNet-18 pretrained model support package. Simulink is needed only for workflow simulation. Check your university license and use MATLAB Add-On Explorer for missing packages. The code uses the SeriesNetwork/trainNetwork APIs; check compatibility with your installed MATLAB release.
-
-In MATLAB's Command Window:
+Use `--external-source CAMERA_ID` on both split commands to reserve a known source from the CSV. Check for matching patient IDs and review possible duplicates. In MATLAB, from the repository root, run the following after verification.
 
 ```matlab
-cd('C:\Users\omnso\Downloads\RetinaBridge\matlab')
-train_dr('C:\Users\omnso\Downloads\DR-Screening-MATLAB-main\DR-Screening-MATLAB-main\data\raw\aptos2019', 12)
+addpath('matlab')
+dataRoot = uigetdir(pwd,'Choose the verified dataset folder');
+train_dr(dataRoot,12)
 evaluate_dr
 ```
 
-Training may take hours depending on hardware. Reduce MiniBatchSize from 16 to 8 or 4 in train_dr.m if GPU memory runs out. Two epochs can check the workflow, but are not a performance result.
-
-Training saves `models/dr_model.mat`. The website finds it automatically on the next analysis. Evaluation writes `models/evaluation.json` and held-out predictions. Reload the page to refresh model status.
-
-The model uses a reproducible 70/15/15 image-stratified split and inverse-frequency class weights. Train and inference share preprocessing. Hold out the test partition; don't tune against it. Patient IDs are not supplied in APTOS metadata, so patient-disjoint testing is NOT guaranteed. Duplicate images and patient overlap need additional audit before publication.
-
-## 5. Run a screening
-
-1. Choose a real fundus PNG/JPG (under 15 MB; at least 224×224).
-2. Click Assess & screen. MATLAB starts in batch mode; startup adds latency.
-3. Poor quality receives recapture feedback and no grade. Without weights, only quality checks and image processing are returned.
-4. With a model, an accepted image receives a predicted grade 0–4, an uncalibrated model score and Grad-CAM when supported.
-5. A clinician reviews the original image and evidence, adds notes and prints/saves a PDF through the browser.
-
-The quality thresholds are experimental, not a validated quality classifier. A non-fundus photo may pass them. Field-of-view checks use nonblack coverage only. The heuristic vessel mask is labeled as candidates; it is not lesion evidence. No score should be interpreted as calibrated disease probability.
-
-All images are processed locally. The application does not retain patient records. Temporary files are deleted after a request; manually saved PDF reports remain wherever you save them. The server binds only to 127.0.0.1 and is for local development. Before shared deployment, design authentication, authorization, consent, audit, retention, encryption and the MATLAB hosting/licensing arrangement.
-
-## 6. Simulink
-
-In the same MATLAB folder:
-
-```matlab
-build_workflow
-sim('DR_telemedicine')
-```
-
-This creates `models/DR_telemedicine.slx`. Baseline: 400 arrivals/day × 250 operating days = 100,000 patients; effective capacity is min(upload 480, processing 600, review 360) patients/day, producing a 10,000-patient end-of-period backlog. Edit capacity and inspect the Queue scope. This fluid approximation assumes all patients get reviewed, constant operating-day rates and no abandonments or rework. It is not a completed discrete-event telemedicine simulator.
-
-To relate bandwidth to upload capacity, compute available megabits/second × 3600 × operating hours / (8 × image size in megabytes). Deduct downtime and retransmissions. Reviewer capacity is reviewers × operating hours × 3600 / seconds per review. Use observed timings, including MATLAB startup in this version, not guessed throughput.
-
-## 7. What remains for the SIH requirements
-
-| Requirement | Delivered | Required next work |
-|---|---|---|
-| Quality assessment/enhancement | Focus, brightness, nonblack coverage, CLAHE and smoothing | Calibrate on labeled acceptable/borderline/rejected images; test camera domains; enhance borderline only and re-assess |
-| Anatomy and lesion segmentation | Heuristic vessel candidates only | Train/evaluate DRIVE vessel segmentation and IDRiD lesion segmentation; optic disc/fovea localization; separate hemorrhage and neovascularization evidence |
-| DR 0–4 | ResNet-18 transfer-training and inference code | Restore data, train, audit splits, compare architectures; assess high-resolution/patch strategy |
-| >90% sensitivity, >85% specificity | Held-out evaluation with Wilson 95% intervals | Demonstrate targets on independent cohorts; assess rejection coverage and end-to-end performance |
-| Explainability | Grad-CAM overlay and reviewer notes | Lesion-grounded evidence, expert usefulness study and timed review; Grad-CAM alone is insufficient |
-| Calibrated confidence | Uncalibrated score explicitly labeled | Fit temperature scaling on validation data, report ECE/Brier/reliability on untouched test data |
-| Simulink | Constant-rate bottleneck/backlog model builder | Stochastic arrivals, upload outages, rejection/recapture loops, referral fraction and resource sweep |
-| Benchmark superiority | No claimed result | Pre-register baseline comparisons and paired uncertainty analysis on the same test cohort |
-
-Resizing to 224×224 can erase tiny lesions. It is a baseline, not a sub-pixel microaneurysm detector. A lesion smaller than the information captured by the camera cannot be established reliably just by upscaling. Retain originals and develop high-resolution patches with lesion annotations. APTOS image grades alone cannot supervise pixel-level lesion segmentation.
-
-Suggested order: restore images → run baseline → freeze test set → evaluate → add validated quality model → add supervised lesion/anatomical models → calibrate → external validation → clinician review study → measured workflow simulation. Report failures and rejected-image rates as well as successful predictions.
-
-## 8. Explain it to your full-stack teammate
-
-“The browser uploads an image to our own Python backend. Python writes a temporary PNG, starts our local MATLAB function, reads its JSON result and annotated images, and returns them to the website. MATLAB owns preprocessing, classification and explanation. The frontend displays results and collects review notes. We are not calling an external AI provider.”
-
-The backend passes paths through environment variables and uses subprocess arguments without a shell. Each request starts MATLAB; a persistent Engine worker would reduce latency in a future version, but is not included here.
-
-## Sources and dataset entry points
-
-- MATLAB batch execution: https://www.mathworks.com/help/matlab/ref/matlabwindows.html
-- Grad-CAM documentation: https://www.mathworks.com/help/deeplearning/ref/gradcam.html
-- APTOS (from supplied statement): https://www.kaggle.com/c/aptos2019-blindness-detection
-- IDRiD (from supplied statement): https://ieee-dataport.org/open-access/indian-diabetic-retinopathy-image-dataset-idrid
-- DRIVE (from supplied statement): https://drive.grand-challenge.org/
-- Messidor-2 (from supplied statement): https://www.adcis.net/en/third-party/messidor2/
-
-The requested targets and clinical requirements above come from your supplied SIH statement. Dataset entry points are provided for access; no datasets or licenses have been downloaded on your behalf.
+The historical model has no verified split binding. Never use a fresh split of its original training images to claim independent performance. See [audit and validation](AUDIT.md).

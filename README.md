@@ -6,7 +6,7 @@
 
 RetinaBridge is a retinal-image research prototype. A model trained in MATLAB runs in Python through ONNX. Reviewers can inspect the predicted grade alongside the original photograph, a Grad-CAM overlay and vessel candidates.
 
-[Open Live Demo](https://retina-bridge.vercel.app/) · [Deployment Source](https://github.com/SOLANKYYY/RetinaBridge/tree/deploy-onnx) · [MATLAB Training Source](https://github.com/SOLANKYYY/RetinaBridge/tree/main/matlab)
+[Open Live Demo](https://retina-bridge.vercel.app/) · [Deployment Source](https://github.com/SOLANKYYY/RetinaBridge/tree/main) · [MATLAB Training Source](https://github.com/SOLANKYYY/RetinaBridge/tree/main/matlab)
 
 </div>
 
@@ -14,7 +14,9 @@ RetinaBridge is a retinal-image research prototype. A model trained in MATLAB ru
 
 > **Research and demonstration prototype.** RetinaBridge generates experimental model predictions for human review. It is not a clinically validated diagnostic system. Grad-CAM is an explanation of model behaviour, and the vessel mask is heuristic image processing—not confirmed lesion evidence or validated anatomical segmentation.
 
-**Start with one image.** The example below pairs an attention map with a vessel-candidate view of the same photograph. Open the [four-panel result](screening-results.png), then follow the [MATLAB training files](matlab/) or the [deployed inference code](https://github.com/SOLANKYYY/RetinaBridge/blob/deploy-onnx/inference.py).
+**Start with one image.** The example below pairs an attention map with a vessel-candidate view of the same photograph. Open the [four-panel result](screening-results.png), then follow the [MATLAB training files](matlab/) or the [deployed inference code](https://github.com/SOLANKYYY/RetinaBridge/blob/main/inference.py).
+
+[Quick start](START_HERE.md) · [Audit and validation](AUDIT.md) · [Verification](TEST_RESULTS.md)
 
 ## Application Preview
 
@@ -69,7 +71,7 @@ These are **predicted class labels**, not independently confirmed diagnoses. The
 | Model backend | [retinabridge.onrender.com](https://retinabridge.onrender.com/) |
 | Backend readiness | [Render health check](https://retinabridge.onrender.com/healthz) |
 | Frontend-to-backend status route | [Vercel API status](https://retina-bridge.vercel.app/api/status) |
-| Active deployment branch | [`deploy-onnx`](https://github.com/SOLANKYYY/RetinaBridge/tree/deploy-onnx) |
+| Unified source branch | [`main`](https://github.com/SOLANKYYY/RetinaBridge/tree/main) |
 
 The deployment was completed and reported working during project setup. Hosting availability can change. On the Render free instance used for the demonstration, the backend can sleep during inactivity; opening the frontend does not guarantee the model server is already awake.
 
@@ -112,7 +114,7 @@ The form checks required fields and some consistency conditions, such as diabete
 - Minimum image dimensions of 224 × 224 pixels.
 - Maximum accepted upload size of 15 MiB at the application layer.
 - Maximum decoded image size of 25 million pixels.
-- Experimental brightness, focus, and nonblack-coverage checks.
+- Experimental framing, fundus colour, vessel pattern, glare, brightness, focus and coverage checks.
 - Recapture feedback when quality thresholds are not met.
 
 Proxy or hosting limits may impose additional constraints. Ordinary photographs and external eye photos are not suitable fundus inputs; the heuristic quality gate does not reliably verify retinal identity.
@@ -170,9 +172,9 @@ No React, Next.js, PostgreSQL, MongoDB, external AI API, or MATLAB Runtime is re
 2. **Choose a fundus image.** The browser checks basic type, dimensions, and size, then shows a preview.
 3. **Submit the image.** JavaScript sends the raw file bytes to `/api/screen` on the frontend domain.
 4. **Forward to Render.** Vercel rewrites the request to the corresponding backend endpoint.
-5. **Validate and preprocess.** The backend decodes RGB pixels, computes quality measurements, resizes, enhances contrast, and smooths the image.
-6. **Apply the quality gate.** Failed quality checks suppress the grade and class heatmap.
-7. **Run inference.** An accepted image enters the already loaded ONNX model; the largest output score selects the class.
+5. **Validate the upload.** The backend decodes the file, limits dimensions and measures field shape, colour, exposure and detail.
+6. **Apply the fundus checks.** Rejected images skip enhancement and inference. The browser clears the grade, evidence and print action.
+7. **Run inference.** Enhance accepted images and use the loaded ONNX model. If the top score is below 0.50 or the lead over the next score is below 0.05, withhold the grade and request manual review. These provisional rules need validation.
 8. **Generate visual evidence.** The backend computes model attention and experimental vessel candidates.
 9. **Review the report.** The browser displays results alongside intake details. A human reviewer adds observations.
 10. **Print or save.** The browser generates the printed report or PDF through its print dialog.
@@ -202,7 +204,7 @@ It is an approximate implementation of the original MATLAB heuristic. Noise and 
 
 ## Model training and experiments
 
-The original training and experiment scripts are preserved on the [`main` branch](https://github.com/SOLANKYYY/RetinaBridge/tree/main/matlab). They are not all present in the deployment branch.
+The original training and experiment scripts are preserved on the [`main` branch](https://github.com/SOLANKYYY/RetinaBridge/tree/main/matlab). They share the repository with the ONNX runtime.
 
 ### Data organisation
 
@@ -212,7 +214,7 @@ The baseline loader expects an APTOS-style directory:
 aptos2019/
     train.csv
     train_images/
-        <id_code>.png
+        <id_code>.png, .jpg or .jpeg
 ```
 
 `train.csv` must contain `id_code` and `diagnosis`, with grade labels from 0 through 4. The loader checks file existence, valid grades, and Git LFS pointer files masquerading as image data.
@@ -223,22 +225,23 @@ Use actual dataset images obtained under the dataset's access conditions. The we
 
 `train_dr.m` starts from pretrained ResNet-18 and replaces its original classifier with a five-output layer named `dr_fc` and a DR classification output named `dr_output`.
 
-The script specifies:
+For new runs, first follow [the dataset preparation steps](START_HERE.md). The current training settings are shown below.
 
 | Setting | Configured value |
 |---|---|
 | Random seed | 42 |
 | Split | Approximately 70% training, 15% validation, 15% test |
-| Split method | Randomised, class-stratified at image level |
+| Split method | Frozen, grade-balanced groups from prepare_splits.py |
 | Optimizer | Adam |
-| Initial learning rate | `1e-4` |
+| Initial learning rate | `1e-4`, multiplied by 0.3 every five epochs |
+| Checkpoint selection | Best validation loss, patience 4 and gradient threshold 1 |
 | Mini-batch size | 16 |
 | Default maximum epochs | 12; caller can override |
 | Augmentation | Horizontal reflection and rotation from −15° to +15° |
 | Class weighting | Inverse-frequency weights from the training labels |
 | Saved output | `models/dr_model.mat`, with network and split metadata |
 
-These are **source-code settings**, not a claim that every experiment completed exactly 12 epochs. Image-level splitting does not prove that different images from the same patient cannot appear across partitions.
+These are **source-code settings**, not a claim that every experiment completed exactly 12 epochs. Linked images stay together. Patient separation still requires reliable patient IDs. Historical runs used different splits.
 
 ### Focused fine-tuning
 
@@ -372,22 +375,11 @@ A displayed **100.0%** score can simply be a near-one softmax value rounded to o
 
 ### Software checks
 
-Ten backend/explanation test cases passed during implementation. They cover runtime startup, routes, upload validation, rejected-image behaviour, concurrency handling, the authentication code path, unchanged model scores, analytical gradients, class-specific attention, and synthetic vessel-mask behaviour.
-
-The public deployment subsequently disabled the default password requirement. The retained authentication test exercises the optional code path by patching the password value; it does not imply that the public site requires a login.
-
-Python and JavaScript syntax checks also passed. The deployed application was exercised through the website during setup. These checks are engineering evidence, not a clinical validation study.
+See [verification results](TEST_RESULTS.md) and the [audit checklist](AUDIT.md) for the regression suite, deployment checks and open research questions.
 
 ## Repository branches and structure
 
-| Branch | Purpose |
-|---|---|
-| `main` | Original MATLAB project, training scripts, checkpoints, and historical outputs |
-| `deploy-onnx` | Flask/ONNX service, current frontend, comparison helpers, and hosting configuration |
-
-**Clone `deploy-onnx` to run the current website.** These branches were created with separate histories during migration. Do not assume an ordinary merge between them will work; preserve training artifacts and review any deliberate history reconciliation.
-
-Deployment branch:
+Use **main** for all development. It contains the full histories of both the MATLAB project and the ONNX deployment. Existing hosting services may still track the legacy branch until their production settings are switched.
 
 ```text
 server.py                       Flask routes, origin checks, public-demo access
@@ -397,10 +389,16 @@ requirements.txt                Python dependencies
 Procfile                        Gunicorn hosting command
 .gitignore                      Local environments and sample exclusions
 compare_sample.py               MATLAB/Python comparison utility
-test_backend.py                 HTTP and upload checks
-test_explanations.py            Model explanation checks
+matlab_server.py                Optional local MATLAB bridge
+fundus.py                       Shared upload checks and rejection response
+preprocessing.py                Python enhancement for ONNX
+screening_policy.py             Artifact checks and abstention criteria
+prepare_splits.py               Dataset grouping and split verification
+evaluate_pipeline.py            Aggregate evaluation including abstentions
+tests/                          Regression and model explanation tests
 models/
     dr_model.onnx               Selected deployment model
+    manifest.json               Model and preprocessing hashes and demo policy
 matlab/
     preprocess_fundus.m         Original reference preprocessing
     export_validation_sample.m  Exports paired validation files
@@ -419,14 +417,14 @@ README.md                       Project documentation
 - Git.
 - Python 3.12.
 - An internet connection for the initial dependency installation.
-- The model file included on `deploy-onnx`.
+- The model file included on `main`.
 
 MATLAB, a GPU, and the training dataset are **not needed for local ONNX inference**.
 
 ### Windows PowerShell
 
 ```powershell
-git clone --branch deploy-onnx --single-branch https://github.com/SOLANKYYY/RetinaBridge.git
+git clone --branch main --single-branch https://github.com/SOLANKYYY/RetinaBridge.git
 cd RetinaBridge
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -440,7 +438,7 @@ If `py` is unavailable but `python --version` shows Python 3.12, use `python -m 
 ### Linux or macOS
 
 ```bash
-git clone --branch deploy-onnx --single-branch https://github.com/SOLANKYYY/RetinaBridge.git
+git clone --branch main --single-branch https://github.com/SOLANKYYY/RetinaBridge.git
 cd RetinaBridge
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -466,7 +464,7 @@ Start from the folder containing `server.py`. Do not run `index.html` as a stand
 | Setting | Value |
 |---|---|
 | Repository | `SOLANKYYY/RetinaBridge` |
-| Branch | `deploy-onnx` |
+| Branch | `main` |
 | Root directory | Repository root; leave blank in Render |
 | Runtime | Python 3.12 |
 | Build command | `pip install -r requirements.txt` |
@@ -475,7 +473,7 @@ Start from the folder containing `server.py`. Do not run `index.html` as a stand
 Start command:
 
 ```bash
-python -m gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+python -m gunicorn server:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 --no-control-socket
 ```
 
 Environment configuration for the current public frontend:
@@ -484,7 +482,7 @@ Environment configuration for the current public frontend:
 PUBLIC_ORIGIN=https://retina-bridge.vercel.app
 ```
 
-Do not add a trailing slash or page path. `PORT` is supplied by the hosting environment. The current code sets the password to an empty value for public demonstration, so `DEMO_PASSWORD` is not required and an old environment value is ignored.
+Do not add a trailing slash or page path. `PORT` is supplied by the hosting environment. An empty `DEMO_PASSWORD` leaves the demo public. Setting it enables Basic authentication with username `demo`. Use HTTPS. `MAX_SCANS_PER_MINUTE` defaults to 60 per process, shared across visitors.
 
 Use one worker initially. The processing lock is per process, and additional workers would each load their own model. Instance capacity should be chosen from observed RAM, latency, and request volume rather than model-file size alone.
 
@@ -493,7 +491,7 @@ Use one worker initially. The processing lock is per process, and additional wor
 | Setting | Value |
 |---|---|
 | Repository | `SOLANKYYY/RetinaBridge` |
-| Production branch | `deploy-onnx` |
+| Production branch | `main` |
 | Application/framework preset | Other |
 | Root directory | `web` |
 | Build command | Empty |
@@ -501,7 +499,7 @@ Use one worker initially. The processing lock is per process, and additional wor
 | Output directory | `.` |
 | Frontend environment variables | None required for this configuration |
 
-If the import flow initially selects `main`, change the project's Production branch tracking to `deploy-onnx`, then create a deployment from that branch. A successfully built `main` frontend can still fail scans because it lacks the deployment branch's API proxy configuration.
+For an existing site, follow the [cutover checklist](AUDIT.md#deployment-cutover) and verify both hosting services before removing the legacy branch.
 
 The file `web/vercel.json` contains the external rewrite:
 
@@ -528,10 +526,10 @@ Because browser requests remain on the frontend origin, this configuration does 
 After saving a changed file locally:
 
 ```powershell
-git pull --ff-only origin deploy-onnx
+git pull --ff-only origin main
 git add README.md
 git commit -m "Update RetinaBridge documentation"
-git push origin deploy-onnx
+git push origin main
 ```
 
 If Git reports local changes blocking the pull, preserve or commit them and resolve the difference; do not discard them blindly. Stage the actual files you edited for code updates. Connected hosting services can redeploy from changes to their tracked branch.
@@ -550,12 +548,18 @@ Direct backend readiness endpoint. A healthy process has loaded the model and co
 
 The Vercel rewrite covers `/api/*`, not `/healthz`; use the Render URL for this health endpoint.
 
+### `GET /readyz`
+
+Readiness returns 200 after model verification and warm-up. Use this endpoint for container startup checks.
+
 ### `GET /api/status`
 
 ```json
 {
   "model": true,
   "runtime": "ONNX Runtime CPU",
+  "gate_version": "fundus-v1",
+  "policy_version": "demo-v1",
   "migration_validated": false
 }
 ```
@@ -573,18 +577,21 @@ Principal response fields:
 
 | Field | Meaning |
 |---|---|
-| `quality` | Focus, brightness, coverage, acceptance, and feedback |
+| `quality` | Gate version, named failed checks, focus, brightness, coverage, acceptance and feedback |
 | `grade` | Integer 0–4, or null when no grade is issued |
 | `label` | Predicted class name |
 | `score` | Top softmax score, or null |
-| `enhanced` | Base64 PNG data URL |
+| `enhanced` | PNG data URL or null for rejected uploads |
 | `heatmap` | Grad-CAM overlay data URL, or null |
-| `vessels` | Heuristic binary-mask PNG data URL |
+| `vessels` | Heuristic mask or null for rejected uploads |
+| `abstention_reason` | image_rejected or uncertain_prediction when withheld |
+| `request_id`, `created_at` | Request correlation and timestamp |
+| `model_hash`, `preprocessing_hash`, `policy_version` | Version information for reproducibility |
 | `status` | Processing/review status |
 | `note` | Interpretation and migration limitations |
 | `attention_method` | Method label when an accepted scan returns attention |
 
-HTTP error codes include `400` for invalid input, `403` for origin mismatch, `413` for excessive upload size, `429` for an already active scan, and `500` for unexpected processing failures. A quality-rejected but otherwise valid upload returns a normal JSON response with a null grade; it is not interpreted as a negative diagnosis.
+HTTP error codes include `400` for invalid input, `403` for origin mismatch, `413` for excessive upload size, `429` for a busy server or exhausted demo budget, and `500` for unexpected processing failures. A quality-rejected but otherwise valid upload returns a normal JSON response with a null grade; it is not interpreted as a negative diagnosis.
 
 ## Data handling and access
 
@@ -596,7 +603,7 @@ The current deployment is publicly accessible without a password. Anyone with th
 - There is no patient database, account system, saved case history, or durable clinical audit trail.
 - Exported PDFs remain wherever the user saves them. Infrastructure can still maintain operational request logs under provider policies.
 
-**Hosted images leave the user's computer.** Any legacy sidebar wording saying an image stays on the computer describes the earlier local setup and should be corrected in the interface; it is not an accurate description of this hosted architecture.
+**Hosted images leave the user’s computer.** The screenshot above shows an earlier local build. The hosted upload panel explains server processing.
 
 Use authorised, de-identified demonstration images. A checkbox is not a complete clinical consent-management system. The Origin check prevents accidental browser-origin mismatch; it is not authentication, access control against arbitrary clients, or rate limiting.
 
@@ -605,14 +612,16 @@ Use authorised, de-identified demonstration images. A checkbox is not a complete
 ### Run software checks
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest test_backend test_explanations -v
+.\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
+.\.venv\Scripts\python.exe -m unittest discover -v
+node --check web/app.js
 ```
 
 Synthetic test images verify execution and certain mathematical properties. They do not assess vessel accuracy or disease detection on real retinal data.
 
 ### Produce a paired MATLAB sample
 
-In MATLAB, set Current Folder to the deployment branch's `matlab` folder and run:
+In MATLAB, set Current Folder to the repository’s `matlab` folder and run:
 
 ```matlab
 export_validation_sample
@@ -640,7 +649,7 @@ Review both `export_close` and full-pipeline differences. Matching labels on a f
 
 | Symptom | Likely cause and next check |
 |---|---|
-| Unreadable response / `/api/status` returns 404 on Vercel | Check that Production uses `deploy-onnx`, root is `web`, and `vercel.json` is deployed |
+| Unreadable response / `/api/status` returns 404 on Vercel | Check that Production uses `main`, root is `web`, and `vercel.json` is deployed |
 | Scan returns 403 | Set Render `PUBLIC_ORIGIN` to the exact frontend origin and redeploy |
 | Frontend opens but inference waits or times out | Check Render wake-up, process logs, proxy timeout, and instance resources |
 | Model unavailable or startup fails | Check model path, dependency installation, hash guard, and memory |
@@ -698,7 +707,7 @@ The work combines original project implementation with pretrained-model transfer
 References:
 
 - [Original MATLAB training scripts](https://github.com/SOLANKYYY/RetinaBridge/tree/main/matlab)
-- [Current deployment source](https://github.com/SOLANKYYY/RetinaBridge/tree/deploy-onnx)
+- [Current deployment source](https://github.com/SOLANKYYY/RetinaBridge/tree/main)
 - [MATLAB DAGNetwork conversion](https://www.mathworks.com/help/deeplearning/ref/dag2dlnetwork.html)
 - [MATLAB ONNX export](https://www.mathworks.com/help/deeplearning/ref/exportonnxnetwork.html)
 - [ONNX Runtime Python API](https://onnxruntime.ai/docs/api/python/api_summary.html)
