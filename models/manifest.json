@@ -12,7 +12,7 @@
   "preprocessing_version": "lab-clahe-v1",
   "preprocessing_sha256": "58f41dc461ed295b08b0eb431b8b44d6115f342beb29c98f1e767f2da07f11f1",
   "gate_version": "fundus-v2",
-  "gate_sha256": "d11905ef47f79d10d45774fd4c33376306bc88ec488e8bdeefd992686808cf66",
+  "gate_sha256": "8372ed114948a3f341ae08e8828df7d031c387c6fb5138555c74d24b18415cb5",
   "policy_version": "demo-v1",
   "minimum_top_score": 0.5,
   "minimum_margin": 0.05,

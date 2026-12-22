@@ -105,3 +105,28 @@ class PhotoChecks(unittest.TestCase):
             self.assertIsNone(result['grade'])
             self.assertIn('Image quality too low', result['quality']['feedback'])
             model.assert_not_called()
+
+    def test_tight_fundus_crop_preserves_four_corner_arcs(self):
+        retina = data.retina()
+        y, x = (size // 2 for size in retina.shape[:2])
+        crop = retina[y-450:y+450, x-600:x+600]
+        for view in (crop, cv2.rotate(crop, cv2.ROTATE_90_CLOCKWISE)):
+            with self.subTest(shape=view.shape):
+                quality = inspect_fundus(view)
+                self.assertGreater(quality['coverage'], .98)
+                self.assertTrue(quality['accepted'], quality['failed_checks'])
+
+    def test_high_coverage_alone_cannot_bypass_framing(self):
+        # Use the same retinal texture, but remove the camera rim. Artificial
+        # square corners and a narrow black border must not unlock grading.
+        retina = data.retina()
+        y, x = (size // 2 for size in retina.shape[:2])
+        full = retina[y-360:y+360, x-480:x+480].copy()
+        squares = full.copy()
+        for view in (squares, squares[::-1], squares[:, ::-1], squares[::-1, ::-1]):
+            view[:45, :45] = 0
+        border = cv2.copyMakeBorder(full, 4, 4, 4, 4, cv2.BORDER_CONSTANT)
+        for view in (full, squares, border):
+            quality = inspect_fundus(view)
+            self.assertGreater(quality['coverage'], .955)
+            self.assertIn('field_of_view', quality['failed_checks'])

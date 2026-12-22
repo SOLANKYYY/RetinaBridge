@@ -92,6 +92,29 @@ def has_colour_variation(frame, field):
     return high - low >= .03
 
 
+def clipped_camera_rim(mask):
+    """A tightly cropped circular field can leave just four dark corner wedges."""
+    h, w = mask.shape
+    side = max(1, round(.20 * min(h, w)))
+    # Keep the middle of each edge clear. A rectangular border is not a rim.
+    if mask[side:-side, :].mean() < .995 or mask[:, side:-side].mean() < .995:
+        return False
+    for view in (mask, mask[::-1], mask[:, ::-1], mask[::-1, ::-1]):
+        corner = view[:side, :side]
+        # The dark region must touch both edges and taper toward the centre.
+        # A wedge fills about half its bounding box, a square fills all of it.
+        dark = ~corner
+        rows = np.count_nonzero(dark.any(axis=1))
+        cols = np.count_nonzero(dark.any(axis=0))
+        if min(rows, cols) < .12 * side or not dark[0, 0]:
+            return False
+        if dark[:, 0].sum() < 2 * rows / 3 or dark[0].sum() < 2 * cols / 3:
+            return False
+        if not .30 <= dark.sum() / (rows * cols) <= .70:
+            return False
+    return True
+
+
 def inspect_fundus(rgb):
     # Bound intermediate arrays even for very large camera frames.
     height, width = rgb.shape[:2]
@@ -121,8 +144,9 @@ def inspect_fundus(rgb):
     corners = field[np.ix_(np.abs(np.arange(h)+.5-h/2) > .4*h,
                            np.abs(np.arange(w)+.5-w/2) > .4*w)]
     centre = mask[radius < .36 * min(w, h)]
-    if (min(w, h) < .5 * max(w, h) or coverage > .955
-            or corners.mean() > .43 or not centre.size or centre.mean() < .95):
+    if (min(w, h) < .5 * max(w, h) or not centre.size or centre.mean() < .95
+            or (coverage <= .955 and corners.mean() > .43)
+            or (coverage > .955 and not clipped_camera_rim(mask))):
         failed.append('field_of_view')
     red, green, blue = cv2.split(frame.astype(np.float32))
     warm = (red > green * 1.12) & (green > blue * 1.02) & (red - blue > 20)
