@@ -11,9 +11,13 @@ const meaning=[
 let file=null,originalUrl=null,busy=false,selection=0,reportReady=false,patientSnapshot=null;
 function message(text,error=false){$('message').hidden=!text;$('message').textContent=text;$('message').classList.toggle('error',error)}
 function setBusy(value){busy=value;for(const id of ['run','file','remove','case-id','eye','edit-patient','new-patient'])$(id).disabled=value; $('run').disabled=value||!file||!patientSnapshot;$('run').textContent=value?'Processing image…':'Assess & screen →';$('report').setAttribute('aria-busy',String(value))}
-async function status(){try{const r=await fetch('/api/status');if(!r.ok)throw Error();const s=await r.json();$('status').textContent=`${s.runtime} · Model: ${s.model?'loaded':'unavailable'} · Migration test`;}catch{$('status').textContent='Server unavailable. Start python server.py.'}}
+async function status(){try{const r=await fetch('/api/status');if(!r.ok)throw Error();const s=await r.json();$('status').textContent=`${s.runtime} · Model: ${s.model?'loaded':'unavailable'} · Migration test`;}catch{$('status').textContent='Screening service unavailable. Please retry shortly.'}}
 $('refresh-status').onclick=status;status();
-function clearReport(){reportReady=false;$('report').hidden=true;$('empty').hidden=false;$('print').disabled=true;$('notes').value='';$('reviewer-name').value='';$('disposition').selectedIndex=0;}
+function clearReport(){
+ $('evidence-grid').replaceChildren();
+ $('lightbox-image').removeAttribute('src');
+ for (const id of ['gradebadge','grade-title','grade-subtitle','referral','referral-detail','score','summary','interpretation','quality-feedback']) $(id).textContent='';
+ reportReady=false;$('report').hidden=true;$('empty').hidden=false;$('print').disabled=true;$('notes').value='';$('reviewer-name').value='';$('disposition').selectedIndex=0;}
 async function selectFile(chosen){if(busy)return;const ticket=++selection;if(patientSnapshot)setStep('image');clearReport();message('');file=null;$('run').disabled=true;$('selected').hidden=true;if(originalUrl){URL.revokeObjectURL(originalUrl);originalUrl=null}
  if(!chosen)return;
  if(chosen.size>15*1024*1024){message('This image is larger than 15 MB. Choose a smaller PNG or JPG.',true);return}
@@ -52,7 +56,52 @@ function render(d,meta){renderPatient();setStep('review');const q=d.quality||{};
 function validImage(value){return typeof value==='string'&&value.startsWith('data:image/png;base64,')?value:null}
 function updateReview(){$('review-status').textContent=$('disposition').selectedIndex===0?'Awaiting review':'Review entered';$('printed-review').textContent=`Reviewer: ${$('reviewer-name').value.trim()||'Not specified'}\nStatus: ${$('disposition').value}\n\n${$('notes').value.trim()||'No reviewer observations entered.'}`}
 $('disposition').onchange=updateReview;$('notes').oninput=updateReview;$('reviewer-name').oninput=updateReview;
-$('run').onclick=async()=>{if(!file||busy||!patientSnapshot)return;const meta={caseRef:$('case-id').value.trim()||'Not specified',eye:$('eye').value,time:new Date().toLocaleString()};clearReport();setBusy(true);const start=Date.now();message('The model is analysing the image. Please keep this page open.');const timer=setInterval(()=>message(`The model is analysing the image · ${Math.floor((Date.now()-start)/1000)} seconds elapsed. Please keep this page open.`),1000);try{const r=await fetch('/api/screen',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});let d;try{d=await r.json()}catch{throw Error('The server returned an unreadable response. Check the server log.')}if(!r.ok)throw Error(d.error||'Analysis could not finish.');if(!d||typeof d!=='object'||Array.isArray(d))throw Error('Unexpected analysis response.');clearInterval(timer);render(d,meta);message('');}catch(e){clearInterval(timer);message(e.message||'Could not reach the server.',true);}finally{clearInterval(timer);setBusy(false)}};
+const checkNames = {
+  field_of_view: 'framing', fundus_colour: 'retinal colour', vessel_pattern: 'visible vessels',
+  focus: 'focus', exposure: 'lighting', glare: 'glare', coverage: 'field coverage',
+  matlab_quality: 'image quality'
+};
+
+$('run').onclick = async () => {
+  if (!file || busy || !patientSnapshot) return;
+  const meta = {caseRef: $('case-id').value.trim(), eye: $('eye').value, time: new Date().toLocaleString()};
+  clearReport();
+  setStep('image');
+  setBusy(true);
+  message('Checking the fundus photograph before grading…');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 130000);
+  try {
+    const response = await fetch('/api/screen', {
+      method: 'POST', headers: {'Content-Type': 'application/octet-stream'},
+      body: file, signal: controller.signal
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw Error(result?.error || 'Screening unavailable. Please retry.');
+    const quality = result?.quality;
+    if (quality?.gate_version !== 'fundus-v1' || !Array.isArray(quality.failed_checks)) {
+      throw Error('Retinal image checks unavailable. No grade was issued. Please retry later.');
+    }
+    if (quality.accepted !== true || quality.failed_checks.length) {
+      const checks = quality.failed_checks.map(key => checkNames[key]).filter(Boolean);
+      const detail = checks.length ? ' Check ' + checks.join(', ') + '.' : '';
+      message((quality.feedback || 'Image rejected. No grade was issued.') + detail, true);
+      $('message').scrollIntoView({block: 'nearest'});
+      return;
+    }
+    if (result.abstention_reason || !Number.isInteger(result.grade) || result.grade < 0 || result.grade > 4) {
+      message(result.note || 'No grade was issued. This image needs manual review.', true);
+      return;
+    }
+    render(result, meta);
+    message('');
+  } catch (error) {
+    message(error.name === 'AbortError' ? 'The request timed out. No result is available.' : error.message, true);
+  } finally {
+    clearTimeout(timeout);
+    setBusy(false);
+  }
+};
 $('print').onclick=()=>{if(reportReady){updateReview();window.print()}};
 window.addEventListener('beforeprint',updateReview);
 $('close-lightbox').onclick=()=>$('lightbox').close();
